@@ -282,3 +282,29 @@ class TestGymPosSale(FrappeTestCase):
 		state = pos._credit_state(invoice.name)
 		self.assertEqual(state["state"], "FULL")
 		self.assertEqual([row["name"] for row in state["documents"]], [note.name])
+
+	def test_a_service_can_be_sold_without_moving_stock(self):
+		pass_ = frappe.get_doc(
+			{
+				"doctype": "FacturADA Lite Item",
+				"business": self.business,
+				"item_code": "PASE-DIA",
+				"item_name": "Pase por día",
+				"item_type": "Servicio",
+				"standard_rate": 3,
+				"tax_rate": 0,
+			}
+		).insert(ignore_permissions=True)
+		self.open_cash()
+		found = pos.search_products(self.business, self.branch, "pase")
+		self.assertEqual([row["item_type"] for row in found], ["Servicio"])
+		sale = pos.create_sale(
+			self.business,
+			self.branch,
+			self.terminal,
+			[{"item": pass_.name, "qty": 1}],
+			[{"payment_code": "01", "amount": 3}],
+			"s" * 32,
+		)
+		self.assertEqual((sale["status"], sale["total"]), ("Cobrada", 3))
+		self.assertEqual(self.stock(), 10)

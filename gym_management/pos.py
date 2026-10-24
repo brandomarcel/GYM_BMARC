@@ -34,6 +34,7 @@ ITEM_FIELDS = [
 	"tax_rate",
 	"track_stock",
 	"current_stock",
+	"item_type",
 ]
 
 
@@ -130,7 +131,7 @@ def get_pos_context(business, branch):
 def search_products(business, branch, search="", limit=20):
 	authorize(business, branch)
 	text = cstr(search).strip()
-	filters = {"business": business, "status": "Activo", "item_type": "Producto"}
+	filters = {"business": business, "status": "Activo", "item_type": ["in", ["Producto", "Servicio"]]}
 	or_filters = (
 		{"item_name": ["like", f"%{text}%"], "item_code": ["like", f"%{text}%"], "barcode": text}
 		if text

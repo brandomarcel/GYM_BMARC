@@ -26,7 +26,9 @@ FIELDS = [
 	"minimum_stock",
 	"current_stock",
 	"status",
+	"item_type",
 ]
+ITEM_TYPES = ("Producto", "Servicio")
 EDITABLE = (
 	"item_code",
 	"barcode",
@@ -50,7 +52,7 @@ def authorize(business, branch, permission):
 
 def _item(business, name, for_update=False):
 	doc = frappe.get_doc(ITEM, name, for_update=for_update)
-	if doc.business != business or doc.item_type != "Producto":
+	if doc.business != business or doc.item_type not in ITEM_TYPES:
 		frappe.throw(_("El producto no pertenece a este negocio."), frappe.PermissionError)
 	return doc
 
@@ -62,7 +64,7 @@ def list_products(business, branch, search="", status="", page=1):
 		frappe.throw(_("Estado no válido."))
 	rows = frappe.get_all(
 		ITEM,
-		filters={"business": business, "item_type": "Producto", **({"status": status} if status else {})},
+		filters={"business": business, "item_type": ["in", ITEM_TYPES], **({"status": status} if status else {})},
 		or_filters=(
 			{"item_name": ["like", f"%{text}%"], "item_code": ["like", f"%{text}%"], "barcode": text}
 			if text
@@ -99,8 +101,13 @@ def save_product(business, branch, payload, name=None):
 	else:
 		if not cstr(values.get("item_code")).strip() or not cstr(values.get("item_name")).strip():
 			frappe.throw(_("Indique el código y el nombre del producto."))
+		item_type = cstr(data.get("item_type") or "Producto")
+		if item_type not in ITEM_TYPES:
+			frappe.throw(_("Tipo no válido."))
+		if item_type == "Servicio":
+			values["track_stock"] = 0  # a service (day pass, session) has no stock
 		doc = frappe.get_doc(
-			{"doctype": ITEM, "business": business, "item_type": "Producto", "current_stock": 0, **values}
+			{"doctype": ITEM, "business": business, "item_type": item_type, "current_stock": 0, **values}
 		)
 		doc.insert(ignore_permissions=True)
 	return {key: doc.get(key) for key in FIELDS}

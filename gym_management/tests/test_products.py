@@ -94,3 +94,12 @@ class TestGymProducts(FrappeTestCase):
 			products.save_product(self.business, self.branch, json.dumps({"item_name": "Robo"}), foreign.name)
 		with self.assertRaises(frappe.PermissionError):
 			products.adjust_stock(self.business, self.branch, foreign.name, "Entrada", 1, "x")
+
+	def test_services_such_as_day_passes_have_no_stock_and_are_listed(self):
+		service = self.create(item_code="pase-dia", item_name="Pase por día", item_type="Servicio", track_stock=1)
+		self.assertEqual((service["item_type"], service["track_stock"]), ("Servicio", 0))
+		with self.assertRaises(frappe.ValidationError):
+			products.adjust_stock(self.business, self.branch, service["name"], "Entrada", 1, "x")
+		with self.assertRaises(frappe.ValidationError):
+			self.create(item_code="otro", item_type="Otro")
+		self.assertIn("PASE-DIA", [r["item_code"] for r in products.list_products(self.business, self.branch)["data"]])
