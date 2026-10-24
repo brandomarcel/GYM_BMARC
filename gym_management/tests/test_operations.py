@@ -202,3 +202,30 @@ class TestOperations(FrappeTestCase):
 		self.assertEqual(cards["expired_contracts"], 1)
 		self.assertEqual(cards["contracts_with_balance"], 3)
 		self.assertEqual(cards["outstanding"], 90)
+
+
+class TestIncomeReport(FrappeTestCase):
+	def setUp(self):
+		from gym_management.tests import test_membership_payments
+
+		self.payments = test_membership_payments.TestMembershipPayments()
+		self.payments.setUp()
+		self.addCleanup(self.payments.doCleanups)
+		self.business, self.branch = self.payments.base.business, self.payments.base.branch
+
+	def test_receipts_are_grouped_by_method_and_need_report_permission(self):
+		from gym_management.operations import income_report
+
+		self.payments.pay(10, "a")
+		self.payments.pay(5, "b", payment_method="Tarjeta de crédito", reference="TEST-ONLY")
+		today = frappe.utils.nowdate()
+		with self.assertRaises(frappe.PermissionError):
+			income_report(self.business, today, today, self.branch)
+		frappe.set_user("Administrator")
+		report = income_report(self.business, today, today, self.branch)
+		by_method = {row.payment_method: row.amount for row in report["memberships"]}
+		self.assertEqual(by_method, {"Transferencia": 10, "Tarjeta de crédito": 5})
+		self.assertEqual(report["totals"]["all"], 15)
+		self.assertEqual(report["products"], [])
+		with self.assertRaises(frappe.ValidationError):
+			income_report(self.business, today, "2000-01-01", self.branch)

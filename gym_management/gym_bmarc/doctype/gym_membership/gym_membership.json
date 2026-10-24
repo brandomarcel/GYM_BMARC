@@ -59,6 +59,7 @@
     {
       "fieldname": "end_date",
       "fieldtype": "Date",
+      "search_index": 1,
       "label": "Vence",
       "read_only": 1,
       "in_list_view": 1
@@ -247,6 +248,40 @@
       "fieldtype": "Section Break",
       "label": "Información técnica",
       "collapsible": 1
+    },
+    {
+      "fieldname": "freeze_section",
+      "fieldtype": "Section Break",
+      "label": "Congelamiento"
+    },
+    {
+      "fieldname": "frozen_from",
+      "fieldtype": "Date",
+      "label": "Congelada desde",
+      "read_only": 1,
+      "allow_on_submit": 1
+    },
+    {
+      "fieldname": "frozen_until",
+      "fieldtype": "Date",
+      "label": "Congelada hasta",
+      "read_only": 1,
+      "allow_on_submit": 1
+    },
+    {
+      "fieldname": "frozen_days",
+      "fieldtype": "Int",
+      "label": "Días congelados en total",
+      "read_only": 1,
+      "allow_on_submit": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "freeze_reason",
+      "fieldtype": "Small Text",
+      "label": "Motivo del congelamiento",
+      "read_only": 1,
+      "allow_on_submit": 1
     }
   ],
   "field_order": [
@@ -279,6 +314,11 @@
     "credit_approved",
     "credit_approved_by",
     "credit_reason",
+    "freeze_section",
+    "frozen_from",
+    "frozen_until",
+    "frozen_days",
+    "freeze_reason",
     "desk_section_4",
     "request_key",
     "request_hash",

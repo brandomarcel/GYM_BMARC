@@ -127,7 +127,8 @@ def reception_panel(business, branch=None, horizon_days=7):
 	):
 		lists[label] = frappe.db.sql(
 			f"""SELECT `tabGYM Membership`.name, `tabGYM Membership`.member,
-			`tabGYM Member`.full_name AS member_name, origin_branch, start_date, end_date,
+			`tabGYM Member`.full_name AS member_name, `tabGYM Member`.phone AS member_phone,
+			origin_branch, start_date, end_date,
 			`tabGYM Membership`.total, {paid} AS paid, {balance} AS outstanding
 			FROM `tabGYM Membership` {join} LEFT JOIN `tabGYM Member`
 			ON `tabGYM Member`.name = `tabGYM Membership`.member
@@ -151,4 +152,63 @@ def reception_panel(business, branch=None, horizon_days=7):
 		"cards": cards,
 		"lists": lists,
 		"list_limit": 10,
+	}
+
+
+def income_report(business, from_date, to_date, branch=None):
+	"""Money received in a period by payment method, split into memberships and product sales."""
+	require_access(business, "gym.reports.view")
+	if branch:
+		require_branch(business, branch, allow_inactive=True)
+	start, end = date_range(from_date, to_date)
+	params = {"business": business, "start": start, "until": end + timedelta(days=1), "end": end}
+	condition = scope_condition("GYM Membership") + " AND `tabGYM Membership`.business = %(business)s"
+	if branch:
+		condition += " AND `tabGYM Membership`.origin_branch = %(branch)s"
+		params["branch"] = branch
+	memberships = []
+	if "facturada_lite" in frappe.get_installed_apps():
+		memberships = frappe.db.sql(
+			f"""SELECT receipt.payment_method, SUM(receipt.amount) AS amount, COUNT(*) AS records
+			FROM `tabFacturADA Payment Receipt` receipt INNER JOIN `tabGYM Membership`
+			ON `tabGYM Membership`.name = receipt.source_name
+			WHERE receipt.source_doctype = 'GYM Membership' AND receipt.docstatus = 1
+			AND receipt.business = %(business)s AND receipt.received_at >= %(start)s
+			AND receipt.received_at < %(until)s AND {condition}
+			GROUP BY receipt.payment_method ORDER BY amount DESC""",
+			params,
+			as_dict=True,
+		)
+	products = []
+	establishments = [
+		row.establishment
+		for row in frappe.get_list(
+			"GYM Branch",
+			filters={"business": business, **({"name": branch} if branch else {})},
+			fields=["establishment"],
+			limit_page_length=200,
+		)
+		if row.establishment
+	]
+	if establishments and frappe.db.exists("DocType", "FacturADA POS Sale Note"):
+		products = frappe.db.sql(
+			"""SELECT payment.payment_method, SUM(payment.amount) AS amount, COUNT(DISTINCT note.name) AS records
+			FROM `tabFacturADA Lite Invoice Payment` payment INNER JOIN `tabFacturADA POS Sale Note` note
+			ON note.name = payment.parent AND payment.parenttype = 'FacturADA POS Sale Note'
+			WHERE note.business = %(business)s AND note.status IN ('Cobrada', 'Facturada')
+			AND note.posting_date BETWEEN %(start)s AND %(end)s AND note.establishment IN %(establishments)s
+			GROUP BY payment.payment_method ORDER BY amount DESC""",
+			{**params, "establishments": tuple(set(establishments))},
+			as_dict=True,
+		)
+	total = lambda rows: float(sum(row.amount or 0 for row in rows))  # noqa: E731
+	return {
+		"memberships": memberships,
+		"products": products,
+		"totals": {
+			"memberships": total(memberships),
+			"products": total(products),
+			"all": total(memberships) + total(products),
+		},
+		"filters": {"business": business, "branch": branch or None, "from_date": start, "to_date": end},
 	}

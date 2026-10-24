@@ -1,14 +1,67 @@
 import frappe
+from facturada_core.api.business import has_business_permission
+from facturada_core.api.license import is_feature_enabled
 from frappe import _
-from frappe.utils import cint
+from frappe.sessions import get_csrf_token
+from frappe.utils import cint, nowdate
 
-from gym_management.permissions import allowed_businesses, require_access
+from gym_management.permissions import allowed_businesses, deny, require_access
+
+UI_PERMISSIONS = (
+	"gym.branches.manage",
+	"gym.users.manage",
+	"billing.read",
+	"billing.create",
+	"billing.manage",
+	"gym.members.read",
+	"gym.members.manage",
+	"gym.memberships.read",
+	"gym.memberships.manage",
+	"gym.memberships.cancel",
+	"gym.memberships.discount",
+	"gym.memberships.freeze",
+	"gym.plans.read",
+	"gym.plans.manage",
+	"gym.payments.read",
+	"gym.payments.record",
+	"gym.payments.cancel",
+	"gym.credit.approve",
+	"gym.attendance.read",
+	"gym.attendance.record",
+	"gym.reports.view",
+	"restaurant.cash.manage",
+	"gym.pos.sell",
+)
+# Permissions that only make sense while the business license enables the POS feature.
+POS_PERMISSIONS = {"restaurant.cash.manage", "gym.pos.sell"}
+
+
+def pos_enabled(business, permission):
+	# Product sales also need Lite billing (items, terminals); restaurant cash only needs POS.
+	return is_feature_enabled("pos", business=business) and (
+		permission != "gym.pos.sell" or is_feature_enabled("billing", business=business)
+	)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_context():
+	if frappe.session.user == "Guest" or not frappe.db.get_value("User", frappe.session.user, "enabled"):
+		deny()
 	businesses = allowed_businesses("gym.branches.read", frappe.session.user)
 	return {
+		"user": frappe.session.user,
+		"today": nowdate(),
+		"csrf_token": get_csrf_token(),
+		"permissions_by_business": {
+			business: [
+				permission
+				for permission in UI_PERMISSIONS
+				if has_business_permission(business, permission)
+				and (permission not in POS_PERMISSIONS or pos_enabled(business, permission))
+			]
+			for business in businesses
+		},
+		"payments_available": "facturada_lite" in frappe.get_installed_apps(),
 		"businesses": frappe.get_all(
 			"FacturADA Business", filters={"name": ["in", businesses]}, fields=["name", "business_name"]
 		)

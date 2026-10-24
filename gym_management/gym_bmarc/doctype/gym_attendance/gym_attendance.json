@@ -44,6 +44,7 @@
     {
       "fieldname": "recorded_at",
       "fieldtype": "Datetime",
+   "search_index": 1,
       "label": "Fecha y hora",
       "read_only": 1,
       "in_list_view": 1

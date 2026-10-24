@@ -1,4 +1,5 @@
 import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from facturada_core.api.business_permissions import permissions_for_role
 from facturada_core.api.license import is_feature_enabled
 
@@ -8,12 +9,34 @@ def ensure_role():
 		frappe.get_doc({"doctype": "Role", "role_name": "GYM User", "desk_access": 1}).insert()
 
 
+def ensure_pos_fields():
+	"""Idempotency key for product sales; Lite's sale note has no GYM-specific column."""
+	if frappe.db.exists("DocType", "FacturADA POS Sale Note"):
+		create_custom_fields(
+			{
+				"FacturADA POS Sale Note": [
+					{
+						"fieldname": "gym_request_key",
+						"fieldtype": "Data",
+						"label": "Clave de intento GYM",
+						"hidden": 1,
+						"read_only": 1,
+						"no_copy": 1,
+						"search_index": 1,
+					}
+				]
+			}
+		)
+
+
 def setup():
 	ensure_role()
+	ensure_pos_fields()
 	for doctype, fields in (
 		("GYM Branch", ["business", "branch_code"]),
 		("GYM Branch User", ["business", "branch", "user"]),
 		("GYM Member", ["business", "member_code"]),
+		("GYM Member", ["business", "identification_type", "identification_number"]),
 		("GYM Membership Plan", ["business", "plan_code"]),
 		("GYM Membership", ["business", "request_key"]),
 		("GYM Attendance", ["business", "request_key"]),

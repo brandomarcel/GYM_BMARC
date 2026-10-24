@@ -71,8 +71,15 @@ def payment_summary(membership, for_update=False):
 def get_membership_summary(name):
 	doc = frappe.get_doc("GYM Membership", name)
 	doc.check_permission("read")
+	from gym_management import freeze as freezing
+
 	return {
 		**payment_summary(doc),
+		"is_frozen": freezing.is_frozen(doc),
+		"can_freeze": freezing.can_freeze(doc) and has_business_permission(doc.business, freezing.PERMISSION),
+		"can_resume": freezing.is_frozen(doc) and has_business_permission(doc.business, freezing.PERMISSION),
+		"freeze_days_left": freezing.days_left(doc),
+		"suggested_renewal_start": max(getdate(nowdate()), getdate(add_days(doc.end_date, 1))),
 		"can_record_payment": has_business_permission(doc.business, "gym.payments.record")
 		and "facturada_lite" in frappe.get_installed_apps(),
 		"can_approve_credit": has_business_permission(doc.business, "gym.credit.approve"),
@@ -83,6 +90,22 @@ def get_membership_summary(name):
 		if has_business_permission(doc.business, "billing.read")
 		else None,
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def freeze_membership(name, days, reason):
+	from gym_management import freeze
+
+	doc = freeze.freeze(name, days, reason)
+	return {"name": doc.name, "end_date": doc.end_date, "frozen_until": doc.frozen_until}
+
+
+@frappe.whitelist(methods=["POST"])
+def resume_membership(name):
+	from gym_management import freeze
+
+	doc = freeze.resume(name)
+	return {"name": doc.name, "end_date": doc.end_date}
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -142,6 +165,14 @@ def evaluate_access(business, branch, member, at_date=None, for_update=False):
 	result = {"result": "Denegado", "reason": "Sede no incluida", "membership": doc.name}
 	if not allowed:
 		return result
+	from gym_management.freeze import is_frozen
+
+	if is_frozen(doc, date):
+		return {
+			"result": "Denegado",
+			"reason": f"Membresía congelada hasta {getdate(doc.frozen_until).strftime('%d/%m/%Y')}",
+			"membership": doc.name,
+		}
 	summary = payment_summary(doc, for_update=for_update)
 	paid, total = summary["paid"], summary["total"]
 	minimum = money(total * money(doc.minimum_percentage) / 100)
