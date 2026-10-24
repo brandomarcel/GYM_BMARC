@@ -217,3 +217,68 @@ class TestGymPosSale(FrappeTestCase):
 		report = income_report(self.business, today, today, self.branch)
 		self.assertEqual({row.payment_method: row.amount for row in report["products"]}, {"Efectivo": 3})
 		self.assertEqual(report["totals"]["products"], 3)
+
+	def test_credit_note_is_one_attempt_scoped_and_needs_a_reason(self):
+		from unittest import mock
+
+		sale = self.sell()
+		with self.assertRaises(frappe.PermissionError):
+			pos.credit_note_sale(self.business, self.branch, sale["name"], "Devolución")
+		frappe.set_user("Administrator")
+		with self.assertRaises(frappe.ValidationError):
+			pos.credit_note_sale(self.business, self.branch, sale["name"], "Devolución")  # not invoiced
+		none = {"state": "NONE", "documents": []}
+		with mock.patch("gym_management.pos._invoice_for", return_value="INV-1"), mock.patch(
+			"gym_management.pos._credit_state", return_value=none
+		), mock.patch("facturada_lite.api.invoice.create_credit_note_from_invoice") as lite:
+			with self.assertRaises(frappe.ValidationError):
+				pos.credit_note_sale(self.business, self.branch, sale["name"], "  ")
+			pos.credit_note_sale(self.business, self.branch, sale["name"], "Producto defectuoso")
+			lite.assert_called_once_with("INV-1", "Producto defectuoso")
+		pending = {"state": "PENDING", "documents": [{"name": "NC-1", "status": "Pendiente"}]}
+		with mock.patch("gym_management.pos._invoice_for", return_value="INV-1"), mock.patch(
+			"gym_management.pos._credit_state", return_value=pending
+		), mock.patch("facturada_lite.api.invoice.create_credit_note_from_invoice") as lite, mock.patch(
+			"facturada_lite.api.invoice.refresh_emission_status"
+		) as refresh:
+			with self.assertRaises(frappe.ValidationError):
+				pos.credit_note_sale(self.business, self.branch, sale["name"], "Otra vez")
+			lite.assert_not_called()
+			pos.query_sale_credit_note(self.business, self.branch, sale["name"])
+			refresh.assert_called_once_with("NC-1")
+
+	def test_credit_state_reads_lites_real_summary(self):
+		invoice = frappe.get_doc(
+			{
+				"doctype": "FacturADA Lite Invoice",
+				"business": self.business,
+				"document_type": "Factura",
+				"status": "Autorizada",
+				"grand_total": 3,
+				"currency": "USD",
+				"environment": "Pruebas",
+			}
+		)
+		invoice.flags.ignore_validate = True
+		invoice.flags.ignore_mandatory = True
+		invoice.insert(ignore_permissions=True)
+		self.assertEqual(pos._credit_state(invoice.name), {"state": "NONE", "documents": []})
+		note = frappe.get_doc(
+			{
+				"doctype": "FacturADA Lite Invoice",
+				"business": self.business,
+				"document_type": "Nota de Credito",
+				"related_invoice": invoice.name,
+				"status": "Autorizada",
+				"authorization_status": "AUTORIZADO",
+				"grand_total": 3,
+				"currency": "USD",
+				"environment": "Pruebas",
+			}
+		)
+		note.flags.ignore_validate = True
+		note.flags.ignore_mandatory = True
+		note.insert(ignore_permissions=True)
+		state = pos._credit_state(invoice.name)
+		self.assertEqual(state["state"], "FULL")
+		self.assertEqual([row["name"] for row in state["documents"]], [note.name])

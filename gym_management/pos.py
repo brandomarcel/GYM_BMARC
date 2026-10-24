@@ -44,10 +44,26 @@ def authorize(business, branch, permission="gym.pos.sell"):
 	require_branch(business, branch)
 
 
+def _credit_state(invoice):
+	"""Lite's summary of the credit notes issued against an invoice."""
+	from facturada_lite.api.invoice_credit_summary import credit_summaries
+
+	original = frappe.get_doc("FacturADA Lite Invoice", invoice)
+	summary = credit_summaries([original]).get(invoice) or {"state": "NONE", "documents": []}
+	return {
+		"state": summary["state"],
+		"documents": [
+			{"name": row["name"], "status": row["status"], "document_number": row.get("document_number")}
+			for row in summary["documents"]
+		],
+	}
+
+
 def sale_view(doc):
 	"""Sale plus the fiscal state of its invoice, so the UI never guesses it."""
 	view = serialize_pos_sale_note(doc)
 	invoice = _invoice_for(doc)
+	view["credit_note"] = _credit_state(invoice) if invoice else None
 	view["invoice"] = (
 		frappe.db.get_value(
 			"FacturADA Lite Invoice", invoice, ["name", "status", "document_number"], as_dict=True
@@ -299,3 +315,36 @@ def create_customer(business, branch, payload):
 	if existing:
 		return serialize_customer(frappe.get_doc("FacturADA Lite Customer", existing))
 	return lite_create({"business": business, **values})["data"]
+
+
+def credit_note_sale(business, branch, name, reason):
+	"""Return a whole invoiced sale with a credit note. One attempt; afterwards only a status query."""
+	from facturada_lite.api.invoice import create_credit_note_from_invoice
+
+	authorize(business, branch, "billing.manage")
+	reason = cstr(reason).strip()
+	if not reason or len(reason) > 300:
+		frappe.throw(_("Indique el motivo de la devolución (hasta 300 caracteres)."))
+	frappe.db.get_value("FacturADA Business", business, "name", for_update=True)
+	doc = sale_in_branch(business, branch, name, lock=True)
+	invoice = _invoice_for(doc)
+	if not invoice:
+		frappe.throw(_("La venta no tiene factura electrónica: anúlala en lugar de devolverla."))
+	if _credit_state(invoice)["state"] != "NONE":
+		frappe.throw(_("La factura ya tiene una nota de crédito. Consulta su estado."))
+	create_credit_note_from_invoice(invoice, reason)
+	return sale_view(doc)
+
+
+def query_sale_credit_note(business, branch, name):
+	from facturada_lite.api.invoice import refresh_emission_status
+
+	authorize(business, branch, "billing.manage")
+	doc = sale_in_branch(business, branch, name, lock=True)
+	invoice = _invoice_for(doc)
+	documents = _credit_state(invoice)["documents"] if invoice else []
+	if not documents:
+		frappe.throw(_("Esta venta no tiene una nota de crédito en proceso."))
+	for row in documents:
+		refresh_emission_status(row["name"])
+	return sale_view(doc)

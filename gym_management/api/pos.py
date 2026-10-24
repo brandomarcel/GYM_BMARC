@@ -48,3 +48,13 @@ def query_sale_invoice(business, branch, name):
 @frappe.whitelist(methods=["POST"])
 def create_customer(business, branch, payload):
 	return pos.create_customer(business, branch, payload)
+
+
+@frappe.whitelist(methods=["POST"])
+def credit_note_sale(business, branch, name, reason):
+	return pos.credit_note_sale(business, branch, name, reason)
+
+
+@frappe.whitelist(methods=["POST"])
+def query_sale_credit_note(business, branch, name):
+	return pos.query_sale_credit_note(business, branch, name)
