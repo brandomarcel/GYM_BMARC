@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import cint, getdate, nowdate
+from frappe.utils import add_days, cint, getdate, nowdate
 
 from gym_management.permissions import require_access, require_branch, scope_condition
 
@@ -211,4 +211,77 @@ def income_report(business, from_date, to_date, branch=None):
 			"all": total(memberships) + total(products),
 		},
 		"filters": {"business": business, "branch": branch or None, "from_date": start, "to_date": end},
+	}
+
+
+def members_report(business, branch=None):
+	"""Membership health of the member base: who is active, who lapsed, renewals and birthdays."""
+	require_access(business, "gym.reports.view")
+	if branch:
+		require_branch(business, branch, allow_inactive=True)
+	today = getdate(nowdate())
+	params = {
+		"business": business,
+		"today": today,
+		"since": add_days(today, -30),
+		"lapsed_since": add_days(today, -60),
+	}
+	member_scope = scope_condition("GYM Member") + " AND `tabGYM Member`.business = %(business)s"
+	membership_scope = scope_condition("GYM Membership") + " AND `tabGYM Membership`.business = %(business)s"
+	if branch:
+		member_scope += " AND `tabGYM Member`.home_branch = %(branch)s"
+		membership_scope += " AND `tabGYM Membership`.origin_branch = %(branch)s"
+		params["branch"] = branch
+	current = """EXISTS (SELECT 1 FROM `tabGYM Membership` current WHERE current.member = `tabGYM Member`.name
+		AND current.business = `tabGYM Member`.business AND current.docstatus = 1
+		AND current.start_date <= %(today)s AND current.end_date >= %(today)s)"""
+	members = frappe.db.sql(
+		f"""SELECT COUNT(*) AS total,
+		COALESCE(SUM(status = 'Activo'), 0) AS active,
+		COALESCE(SUM(status != 'Activo'), 0) AS inactive,
+		COALESCE(SUM(status = 'Activo' AND {current}), 0) AS with_membership,
+		COALESCE(SUM(status = 'Activo' AND NOT {current}), 0) AS without_membership,
+		COALESCE(SUM(status = 'Activo' AND creation >= %(since)s), 0) AS new_members
+		FROM `tabGYM Member` WHERE {member_scope}""",
+		params,
+		as_dict=True,
+	)[0]
+	contracts = frappe.db.sql(
+		f"""SELECT COUNT(*) AS contracts,
+		COALESCE(SUM(previous_membership IS NOT NULL AND previous_membership != ''), 0) AS renewals
+		FROM `tabGYM Membership` WHERE docstatus = 1 AND start_date BETWEEN %(since)s AND %(today)s
+		AND {membership_scope}""",
+		params,
+		as_dict=True,
+	)[0]
+	lapsed = frappe.db.sql(
+		f"""SELECT `tabGYM Member`.name, `tabGYM Member`.full_name, `tabGYM Member`.phone, last.end_date
+		FROM `tabGYM Member` INNER JOIN (
+			SELECT member, MAX(end_date) AS end_date FROM `tabGYM Membership`
+			WHERE business = %(business)s AND docstatus = 1 GROUP BY member
+		) last ON last.member = `tabGYM Member`.name
+		WHERE {member_scope} AND `tabGYM Member`.status = 'Activo'
+		AND last.end_date < %(today)s AND last.end_date >= %(lapsed_since)s
+		ORDER BY last.end_date DESC, `tabGYM Member`.full_name LIMIT 50""",
+		params,
+		as_dict=True,
+	)
+	birthdays = frappe.db.sql(
+		f"""SELECT `tabGYM Member`.name, `tabGYM Member`.full_name, `tabGYM Member`.phone,
+		`tabGYM Member`.birth_date FROM `tabGYM Member`
+		WHERE {member_scope} AND `tabGYM Member`.status = 'Activo' AND `tabGYM Member`.birth_date IS NOT NULL
+		AND MONTH(`tabGYM Member`.birth_date) = MONTH(%(today)s)
+		ORDER BY DAY(`tabGYM Member`.birth_date), `tabGYM Member`.full_name LIMIT 100""",
+		params,
+		as_dict=True,
+	)
+	return {
+		"cards": {
+			**{key: int(value) for key, value in members.items()},
+			"new_contracts": int(contracts.contracts),
+			"renewals": int(contracts.renewals),
+		},
+		"lapsed": lapsed,
+		"birthdays": birthdays,
+		"today": today,
 	}

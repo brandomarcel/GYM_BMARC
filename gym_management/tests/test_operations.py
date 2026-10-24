@@ -229,3 +229,37 @@ class TestIncomeReport(FrappeTestCase):
 		self.assertEqual(report["products"], [])
 		with self.assertRaises(frappe.ValidationError):
 			income_report(self.business, today, "2000-01-01", self.branch)
+
+
+class TestMembersReport(FrappeTestCase):
+	def setUp(self):
+		self.base = test_memberships.TestMemberships()
+		self.base.setUp()
+		self.addCleanup(self.base.doCleanups)
+		self.business, self.branch = self.base.business, self.base.branch
+
+	def test_lapsed_member_is_listed_until_renewed_and_birthdays_use_current_month(self):
+		from gym_management.operations import members_report
+
+		today = frappe.utils.getdate(nowdate())
+		frappe.db.set_value("GYM Member", self.base.member, "birth_date", today.replace(year=1990))
+		self.base.contract(self.base.plan(price=0), start_date=add_days(today, -40))
+		frappe.set_user("Administrator")
+		report = members_report(self.business, self.branch)
+		self.assertEqual([row.name for row in report["lapsed"]], [self.base.member])
+		self.assertEqual(report["cards"]["without_membership"], 1)
+		self.assertEqual(report["cards"]["with_membership"], 0)
+		self.assertEqual([row.name for row in report["birthdays"]], [self.base.member])
+		renewed = self.base.contract(self.base.plan(price=0), start_date=today)
+		report = members_report(self.business, self.branch)
+		self.assertEqual(report["lapsed"], [])
+		self.assertEqual(report["cards"]["with_membership"], 1)
+		self.assertEqual(report["cards"]["new_contracts"], 1)
+		self.assertEqual(renewed.docstatus, 1)
+
+	def test_requires_report_permission(self):
+		from gym_management.operations import members_report
+
+		self.base.fixture.act_as()
+		with self.assertRaises(frappe.PermissionError):
+			members_report(self.business, self.branch)
