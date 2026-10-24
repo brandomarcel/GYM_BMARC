@@ -115,7 +115,7 @@ def find_access_member(business, branch, member_code):
 	row = frappe.db.get_value(
 		"GYM Member",
 		{"business": business, "member_code": cstr(member_code).strip().upper()},
-		["name", "full_name"],
+		["name", "full_name", "photo"],
 		as_dict=True,
 	)
 	if not row:

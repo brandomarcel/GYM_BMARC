@@ -21,6 +21,7 @@
     "email",
     "phone",
     "birth_date",
+    "photo",
     "billing_section",
     "identification_type",
     "identification_number",
@@ -138,6 +139,12 @@
       "label": "Cliente fiscal vinculado",
       "read_only": 1,
       "description": "Referencia validada por el flujo fiscal GYM. No modifica comprobantes anteriores."
+    },
+    {
+      "fieldname": "photo",
+      "fieldtype": "Attach Image",
+      "label": "Foto",
+      "no_copy": 1
     }
   ],
   "permissions": [
