@@ -31,6 +31,8 @@ UI_PERMISSIONS = (
 	"gym.reports.view",
 	"restaurant.cash.manage",
 	"gym.pos.sell",
+	"products.manage",
+	"inventory.manage",
 )
 # Permissions that only make sense while the business license enables the POS feature.
 POS_PERMISSIONS = {"restaurant.cash.manage", "gym.pos.sell"}
