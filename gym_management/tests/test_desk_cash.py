@@ -136,3 +136,85 @@ class TestDeskCash(FrappeTestCase):
 		opening = self.open(opening_amount=0)
 		closing = close_cash(self.business, self.branch, opening["name"], 0, user=self.user)
 		self.assertEqual(closing["difference"], 0)
+
+	def test_withdrawal_retry_and_closing_share_the_same_money(self):
+		from frappe.utils import nowdate
+
+		from gym_management.api.cash import cash_detail, cash_history, withdraw_cash
+
+		opening = self.open()
+		values = dict(
+			business=self.business,
+			branch=self.branch,
+			cash_opening=opening["name"],
+			amount=3,
+			reason="Transporte",
+			request_key="withdraw-test",
+			user=self.user,
+		)
+		withdrawal = withdraw_cash(**values)
+		self.assertEqual(withdraw_cash(**values)["name"], withdrawal["name"])
+		with self.assertRaises(frappe.ValidationError):
+			withdraw_cash(**{**values, "amount": 4})
+		self.assertEqual(
+			get_cash_summary(self.business, self.branch, opening["name"], self.user)["cash_system"], 7
+		)
+		closing = close_cash(self.business, self.branch, opening["name"], 7, user=self.user)
+		self.assertEqual(closing["difference"], 0)
+		self.assertEqual(withdraw_cash(**values)["name"], withdrawal["name"])
+		with self.assertRaises(frappe.ValidationError):
+			withdraw_cash(**{**values, "request_key": "another-withdraw"})
+		# Closed-turn history must survive terminal deactivation.
+		frappe.db.set_value("FacturADA POS Terminal", self.terminal, "status", "Inactivo")
+		history = cash_history(self.business, self.branch, nowdate(), nowdate(), self.user)
+		self.assertEqual(history["data"][0].name, opening["name"])
+		detail = cash_detail(self.business, self.branch, opening["name"], self.user)
+		self.assertEqual(detail["closing"]["withdrawals_total"], 3)
+		self.assertEqual(len(detail["withdrawals"]), 1)
+
+	def test_withdrawal_and_history_do_not_cross_branch_or_role(self):
+		from frappe.utils import nowdate
+
+		from gym_management.api.cash import cash_detail, cash_history, withdraw_cash
+
+		opening = self.open()
+		for branch in (self.payments.fixture.other_branch.name, self.payments.fixture.branches[1].name):
+			with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+				withdraw_cash(self.business, branch, opening["name"], 1, "Test", "key", self.user)
+			with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+				cash_detail(self.business, branch, opening["name"], self.user)
+		self.payments.fixture.act_as()
+		with self.assertRaises(frappe.PermissionError):
+			withdraw_cash(self.business, self.branch, opening["name"], 1, "Test", "key")
+		with self.assertRaises(frappe.PermissionError):
+			cash_history(self.business, self.branch, nowdate(), nowdate())
+
+	def test_invalid_withdrawal_and_history_range(self):
+		from gym_management.api.cash import cash_history, withdraw_cash
+
+		opening = self.open()
+		for amount in (0, -1, "NaN", "Infinity", "", "0.001"):
+			with self.subTest(amount=amount), self.assertRaises(frappe.ValidationError):
+				withdraw_cash(self.business, self.branch, opening["name"], amount, "Test", "key", self.user)
+		with self.assertRaises(frappe.ValidationError):
+			withdraw_cash(self.business, self.branch, opening["name"], 1, " ", "key", self.user)
+		with self.assertRaises(frappe.ValidationError):
+			cash_history(self.business, self.branch, "2020-01-01", "2026-10-18", self.user)
+
+	def test_legacy_shared_withdrawal_without_key_still_closes_correctly(self):
+		from facturada_restaurante.api.frontend import create_cash_withdrawal
+
+		opening = self.open()
+		result = create_cash_withdrawal(
+			{
+				"business": self.business,
+				"user": self.user,
+				"cash_opening": opening["name"],
+				"monto": 2,
+				"motivo": "Retiro heredado",
+			}
+		)
+		self.assertEqual(result["data"]["amount"], 2)
+		closing = close_cash(self.business, self.branch, opening["name"], 8, user=self.user)
+		self.assertEqual(closing["withdrawals_total"], 2)
+		self.assertEqual(closing["difference"], 0)

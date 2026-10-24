@@ -102,3 +102,67 @@ entrega. Se retiran las cuentas/documentos sintéticos y el servidor al terminar
 Python: Ruff 0.8.1; JavaScript administrativo: ESLint 8.44 y Prettier 2.7.1.
 No se modificaron apps vecinas, se migró únicamente el sitio de pruebas y no
 se migró `gym_bmarc`.
+
+## Arranque de Angular y sesión
+
+La base independiente vive en `~/front-gym`. El cliente consulta por GET
+`gym_management.api.context.get_context`, que conserva `businesses` y `branches`
+y añade `user` y `csrf_token` de la sesión actual. Solo responde para usuarios
+habilitados y autenticados; las listas conservan el alcance Core/GYM por sede.
+El token se conserva únicamente en memoria y se envía en
+`X-Frappe-CSRF-Token` para escrituras del mismo origen. No se desactiva CSRF.
+Las selecciones recordadas se revalidan contra el contexto actual.
+
+## Consumidores Angular 0.2.0
+
+`get_context` conserva la respuesta anterior y añade `today` (fecha del sitio),
+`permissions_by_business` (permisos explícitos por negocio autorizado) y
+`payments_available` (disponibilidad de Lite). No exponer negocios ajenos.
+El cliente usa estas capacidades para navegación; cada escritura sigue
+validándose en Frappe. `get_membership_summary` añade
+`suggested_renewal_start`, sugerencia que el controlador revalida al contratar.
+
+Angular usa `frappe.client` para leer/guardar socios, planes/promociones y
+editar/confirmar borradores; conserva los hooks de autorización por negocio/sede.
+Contratación, crédito, recibos y asistencia usan sus casos de uso específicos.
+La caja conserva el adaptador GYM hacia Restaurante. Los reportes consumen
+`list_attendance` paginado y `GYM Membership Overview` para los saldos.
+
+### Caja y configuración para Angular 0.3.0
+
+RPC autenticados en `gym_management.api.cash`:
+
+- `withdraw_cash(business, branch, cash_opening, amount, reason, request_key, user?)`:
+  requiere administración de caja; delega al servicio Restaurante, que bloquea la
+  apertura y conserva el retiro por clave de reintento. Mismos datos devuelven el
+  mismo retiro, incluso después del cierre; datos distintos con esa clave fallan.
+- `cash_history(business, branch, from_date, to_date, user?, page=1)`: períodos de
+  hasta 366 días; 50 registros por página y `has_next`. El SQL filtra negocio,
+  establecimiento de la sucursal y cajero antes de paginar.
+- `cash_detail(business, branch, cash_opening, user?)`: apertura, cierre compartido
+  y hasta 500 retiros. Permite consultar terminales inactivos y personal histórico;
+  conserva los permisos vigentes del administrador que consulta.
+
+`gym_management.api.configuration.get_context(business)` devuelve sucursales,
+asignaciones, personal/roles Core, terminales, establecimientos y puntos del
+negocio autorizado. `save_configuration(business, kind, payload)` admite `branch`,
+`assignment`, `staff` y `terminal`, con listas explícitas de campos. Exige
+`gym.branches.manage` y `gym.users.manage`. `staff` vincula usuarios existentes;
+Core valida roles, pertenencia y permisos. `terminal` exige sucursal, punto de
+emisión correspondiente y personal con acceso/cobro en esa sede. No se puede
+mover un terminal desde otra sede ni desactivarlo con una caja abierta.
+
+El contexto Angular incorpora `gym.branches.manage`, `gym.users.manage` y
+`billing.read/create/manage`; no cambia la matriz de roles Core. La pantalla fiscal
+consume las APIs existentes de GYM/Lite, incluyendo aplicaciones y reversos,
+confirmación de emisión y consulta posterior. No implementa correcciones fiscales.
+
+### Identificación opcional del socio
+
+`get_member_customer_context(membership)` y `save_member_customer(membership,
+payload)` en `api/invoicing.py` conectan el perfil con un cliente Lite del negocio.
+La identificación sigue siendo opcional al guardar socios; el segundo RPC exige
+identificación y nombre fiscal, edición del perfil y permisos de clientes. Solo
+admite nombre, tipo/número, correo, teléfono y dirección. Reutiliza clientes sin
+sobrescribirlos y no altera una solicitud fiscal existente. Ver
+[SOCIOS_Y_CLIENTES_FISCALES.md](SOCIOS_Y_CLIENTES_FISCALES.md).

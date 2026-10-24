@@ -90,16 +90,25 @@ def get_cash_summary(business, branch, cash_opening, user=None):
 	}
 
 
-def scoped_opening(business, branch, user, name, for_update=False):
+def scoped_opening(business, branch, user, name, for_update=False, historical=False):
 	opening = frappe.get_doc(OPENING, name, for_update=for_update)
 	if opening.business != business or opening.user != user:
 		frappe.throw(
 			_("La apertura no corresponde al negocio y cajero seleccionados."), frappe.PermissionError
 		)
-	terminal = resolve_pos_terminal_for_invoice(business, pos_terminal=opening.pos_terminal, user=user)
+	terminal = (
+		frappe.db.get_value(
+			"FacturADA POS Terminal",
+			{"name": opening.pos_terminal, "business": business},
+			["name", "establishment"],
+			as_dict=True,
+		)
+		if historical
+		else resolve_pos_terminal_for_invoice(business, pos_terminal=opening.pos_terminal, user=user)
+	)
 	if not terminal or terminal.establishment != frappe.db.get_value("GYM Branch", branch, "establishment"):
 		frappe.throw(_("La caja no corresponde a esta sucursal."), frappe.PermissionError)
-	if opening.status != "Abierta":
+	if not historical and opening.status != "Abierta":
 		frappe.throw(_("La caja ya está cerrada. Actualice la pantalla."))
 	return opening
 
@@ -156,3 +165,107 @@ def close_cash(business, branch, cash_opening, cash_counted, user=None, notes=No
 			"notes": notes,
 		}
 	)["data"]
+
+
+def withdraw_cash(business, branch, cash_opening, amount, reason, request_key, user=None):
+	user = authorize(business, branch, user, manage=True)
+	if not request_key or not isinstance(request_key, str):
+		frappe.throw(_("Indique una clave de reintento para el retiro."))
+	# Historical mode permits recovery of the same committed withdrawal after close.
+	scoped_opening(business, branch, user, cash_opening, for_update=True, historical=True)
+	from facturada_restaurante.api.frontend import create_cash_withdrawal
+
+	return create_cash_withdrawal(
+		{
+			"business": business,
+			"user": user,
+			"cash_opening": cash_opening,
+			"amount": amount,
+			"reason": reason,
+			"request_key": request_key,
+		}
+	)["data"]
+
+
+def authorize_history(business, branch, user):
+	# A manager can inspect historical turns of staff who are no longer enabled
+	# or assigned. Only the current operator's permissions authorize this read.
+	require_access(business, "gym.payments.read")
+	require_access(business, "restaurant.cash.manage")
+	require_branch(business, branch, allow_inactive=True)
+	if "facturada_restaurante" not in frappe.get_installed_apps():
+		frappe.throw(_("Instale Restaurante para consultar la caja."))
+	enforce_feature("pos", business=business)
+	return user or frappe.session.user
+
+
+def cash_history(business, branch, from_date, to_date, user=None, page=1):
+	from datetime import timedelta
+
+	from frappe.utils import cint
+
+	from gym_management.operations import date_range
+
+	user = authorize_history(business, branch, user)
+	start, end = date_range(from_date, to_date)
+	page = cint(page)
+	if not 1 <= page <= 10000:
+		frappe.throw(_("Página no válida."))
+	establishment = frappe.db.get_value("GYM Branch", branch, "establishment")
+	rows = frappe.db.sql(
+		"""
+		SELECT o.name, o.user, o.opened_at, o.opening_amount, o.status,
+		t.terminal_name, c.name AS closing, c.closed_at, c.cash_counted, c.difference
+		FROM `tabFacturADA Restaurant Cash Opening` o
+		INNER JOIN `tabFacturADA POS Terminal` t ON t.name = o.pos_terminal AND t.business = o.business
+		LEFT JOIN `tabFacturADA Restaurant Cash Closing` c ON c.cash_opening = o.name AND c.business = o.business
+		WHERE o.business = %(business)s AND o.user = %(user)s AND t.establishment = %(establishment)s
+		AND o.opened_at >= %(start)s AND o.opened_at < %(until)s
+		ORDER BY o.opened_at DESC, o.name DESC LIMIT 51 OFFSET %(offset)s
+	""",
+		{
+			"business": business,
+			"user": user,
+			"establishment": establishment,
+			"start": start,
+			"until": end + timedelta(days=1),
+			"offset": (page - 1) * 50,
+		},
+		as_dict=True,
+	)
+	return {"data": rows[:50], "has_next": len(rows) > 50, "page": page}
+
+
+def cash_detail(business, branch, cash_opening, user=None):
+	user = authorize_history(business, branch, user)
+	opening = scoped_opening(business, branch, user, cash_opening, historical=True)
+	from facturada_restaurante.api.frontend import serialize_cash_closing
+
+	closing = frappe.db.get_value(
+		"FacturADA Restaurant Cash Closing",
+		{
+			"business": business,
+			"cash_opening": opening.name,
+			"user": user,
+		},
+		"name",
+	)
+	return {
+		"opening": {
+			key: opening.get(key) for key in ("name", "opened_at", "opening_amount", "status", "notes")
+		},
+		"closing": serialize_cash_closing(frappe.get_doc("FacturADA Restaurant Cash Closing", closing))
+		if closing
+		else None,
+		"withdrawals": frappe.get_all(
+			"FacturADA Restaurant Cash Withdrawal",
+			filters={
+				"business": business,
+				"cash_opening": opening.name,
+				"user": user,
+			},
+			fields=["name", "posted_at", "amount", "reason", "status"],
+			order_by="creation desc",
+			limit_page_length=500,
+		),
+	}

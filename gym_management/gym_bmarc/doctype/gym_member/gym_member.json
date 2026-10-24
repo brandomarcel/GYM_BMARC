@@ -20,7 +20,12 @@
     "desk_section_1",
     "email",
     "phone",
-    "birth_date"
+    "birth_date",
+    "billing_section",
+    "identification_type",
+    "identification_number",
+    "billing_address",
+    "fiscal_customer"
   ],
   "fields": [
     {
@@ -103,6 +108,36 @@
       "fieldtype": "Section Break",
       "label": "Contacto",
       "collapsible": 0
+    },
+    {
+      "fieldname": "billing_section",
+      "fieldtype": "Section Break",
+      "label": "Datos para facturación (opcionales)",
+      "collapsible": 1
+    },
+    {
+      "fieldname": "identification_type",
+      "fieldtype": "Select",
+      "label": "Tipo de identificación",
+      "options": "\nCedula\nRUC\nPasaporte"
+    },
+    {
+      "fieldname": "identification_number",
+      "fieldtype": "Data",
+      "label": "Número de identificación",
+      "search_index": 1
+    },
+    {
+      "fieldname": "billing_address",
+      "fieldtype": "Small Text",
+      "label": "Dirección de facturación"
+    },
+    {
+      "fieldname": "fiscal_customer",
+      "fieldtype": "Data",
+      "label": "Cliente fiscal vinculado",
+      "read_only": 1,
+      "description": "Referencia validada por el flujo fiscal GYM. No modifica comprobantes anteriores."
     }
   ],
   "permissions": [

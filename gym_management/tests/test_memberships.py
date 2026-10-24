@@ -1,9 +1,10 @@
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.client import get, get_list
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, get_datetime, getdate, nowdate
 
 from gym_management.api.memberships import approve_credit, check_access, create_membership, record_attendance
 from gym_management.membership_rules import end_date
@@ -96,6 +97,137 @@ class TestMemberships(FrappeTestCase):
 		doc.reason = "Alterado"
 		with self.assertRaises(frappe.PermissionError):
 			doc.save()
+
+	def test_attendance_is_allowed_on_membership_start_date(self):
+		contract = self.contract(
+			self.plan(price=0, duration=2, duration_unit="Dias"), start_date=add_days(nowdate(), 2)
+		)
+		self.fixture.act_as()
+		first_day = getdate(contract.start_date)
+		recorded_at = get_datetime(f"{first_day} 12:00:00")
+		with (
+			patch("gym_management.api.memberships.nowdate", return_value=str(first_day)),
+			patch(
+				"gym_management.gym_bmarc.doctype.gym_attendance.gym_attendance.now_datetime",
+				return_value=recorded_at,
+			),
+		):
+			result = record_attendance(self.business, self.branch, self.member, "first-day-access")
+		self.assertEqual(result["result"], "Permitido")
+		doc = frappe.get_doc("GYM Attendance", result["name"])
+		self.assertEqual(doc.result, "Permitido")
+		self.assertEqual(doc.reason, "Membresía habilitada")
+		self.assertEqual(doc.membership, contract.name)
+		self.assertEqual(doc.member, self.member)
+		self.assertEqual(doc.branch, self.branch)
+		self.assertEqual(get_datetime(doc.recorded_at), recorded_at)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+
+	def test_attendance_is_denied_the_day_before_membership_start_date(self):
+		contract = self.contract(
+			self.plan(price=0, duration=2, duration_unit="Dias"), start_date=add_days(nowdate(), 2)
+		)
+		self.fixture.act_as()
+		day_before = add_days(contract.start_date, -1)
+		recorded_at = get_datetime(f"{day_before} 12:00:00")
+		with (
+			patch("gym_management.api.memberships.nowdate", return_value=str(day_before)),
+			patch(
+				"gym_management.gym_bmarc.doctype.gym_attendance.gym_attendance.now_datetime",
+				return_value=recorded_at,
+			),
+		):
+			result = record_attendance(self.business, self.branch, self.member, "before-start-access")
+		self.assertEqual(result["result"], "Denegado")
+		doc = frappe.get_doc("GYM Attendance", result["name"])
+		self.assertEqual(doc.result, "Denegado")
+		self.assertEqual(doc.reason, "Sin membresía vigente")
+		self.assertFalse(doc.membership)
+		self.assertEqual(doc.member, self.member)
+		self.assertEqual(doc.branch, self.branch)
+		self.assertEqual(get_datetime(doc.recorded_at), recorded_at)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+
+	def test_attendance_is_allowed_on_membership_end_date(self):
+		# A free plan isolates date eligibility from payment conditions.
+		contract = self.contract(self.plan(price=0, duration=2, duration_unit="Dias"))
+		self.fixture.act_as()
+		last_day = getdate(contract.end_date)
+		recorded_at = get_datetime(f"{last_day} 12:00:00")
+		with (
+			patch("gym_management.api.memberships.nowdate", return_value=str(last_day)),
+			patch(
+				"gym_management.gym_bmarc.doctype.gym_attendance.gym_attendance.now_datetime",
+				return_value=recorded_at,
+			),
+		):
+			result = record_attendance(self.business, self.branch, self.member, "last-day-access")
+		self.assertEqual(result["result"], "Permitido")
+		doc = frappe.get_doc("GYM Attendance", result["name"])
+		self.assertEqual(doc.result, "Permitido")
+		self.assertEqual(doc.reason, "Membresía habilitada")
+		self.assertEqual(doc.membership, contract.name)
+		self.assertEqual(get_datetime(doc.recorded_at), recorded_at)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+
+	def test_attendance_is_denied_the_day_after_membership_end_date(self):
+		contract = self.contract(self.plan(price=0, duration=2, duration_unit="Dias"))
+		self.fixture.act_as()
+		next_day = add_days(contract.end_date, 1)
+		recorded_at = get_datetime(f"{next_day} 12:00:00")
+		with (
+			patch("gym_management.api.memberships.nowdate", return_value=str(next_day)),
+			patch(
+				"gym_management.gym_bmarc.doctype.gym_attendance.gym_attendance.now_datetime",
+				return_value=recorded_at,
+			),
+		):
+			result = record_attendance(self.business, self.branch, self.member, "expired-access")
+		self.assertEqual(result["result"], "Denegado")
+		doc = frappe.get_doc("GYM Attendance", result["name"])
+		self.assertEqual(doc.result, "Denegado")
+		self.assertEqual(doc.reason, "Sin membresía vigente")
+		self.assertFalse(doc.membership)
+		self.assertEqual(get_datetime(doc.recorded_at), recorded_at)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+
+	def test_attendance_without_membership_records_denial(self):
+		self.assertFalse(frappe.db.exists("GYM Membership", {"member": self.member}))
+		self.fixture.act_as()
+		result = record_attendance(self.business, self.branch, self.member, "no-membership-access")
+		self.assertEqual(result["result"], "Denegado")
+		doc = frappe.get_doc("GYM Attendance", result["name"])
+		self.assertEqual(doc.result, "Denegado")
+		self.assertEqual(doc.reason, "Sin membresía vigente")
+		self.assertFalse(doc.membership)
+		self.assertEqual(doc.member, self.member)
+		self.assertEqual(doc.branch, self.branch)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+		self.assertIsNotNone(doc.recorded_at)
+
+	def test_cancelled_membership_denies_access_and_preserves_prior_attendance(self):
+		contract = self.contract(self.plan(price=0))
+		self.fixture.act_as()
+		before = record_attendance(self.business, self.branch, self.member, "before-cancel-access")
+		self.assertEqual(before["result"], "Permitido")
+		frappe.set_user("Administrator")
+		contract.cancel()
+		self.assertEqual(frappe.db.get_value("GYM Membership", contract.name, "docstatus"), 2)
+		self.fixture.act_as()
+		after = record_attendance(self.business, self.branch, self.member, "after-cancel-access")
+		self.assertEqual(after["result"], "Denegado")
+		self.assertNotEqual(before["name"], after["name"])
+		doc = frappe.get_doc("GYM Attendance", after["name"])
+		self.assertEqual(doc.result, "Denegado")
+		self.assertEqual(doc.reason, "Sin membresía vigente")
+		self.assertFalse(doc.membership)
+		self.assertEqual(doc.member, self.member)
+		self.assertEqual(doc.branch, self.branch)
+		self.assertEqual(doc.recorded_by, frappe.session.user)
+		self.assertIsNotNone(doc.recorded_at)
+		previous = frappe.get_doc("GYM Attendance", before["name"])
+		self.assertEqual(previous.result, "Permitido")
+		self.assertEqual(previous.membership, contract.name)
 
 	def test_credit_needs_explicit_authorization(self):
 		contract = self.contract(self.plan(payment_policy="Credito"))

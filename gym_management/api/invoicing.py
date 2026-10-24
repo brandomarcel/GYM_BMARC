@@ -141,3 +141,22 @@ def get_emission_context(name):
 			{"value": code, "label": f"{code} · {label}"} for code, label in sorted(SRI_PAYMENT_NAMES.items())
 		],
 	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_member_customer_context(membership):
+	from gym_management.billing.customers import context
+
+	return context(membership)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_member_customer(membership, payload):
+	from gym_management.billing.customers import save_customer
+
+	frappe.db.savepoint("gym_member_customer")
+	try:
+		return save_customer(membership, payload)
+	except Exception:
+		frappe.db.rollback(save_point="gym_member_customer")
+		raise

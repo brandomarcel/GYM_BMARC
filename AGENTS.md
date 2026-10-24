@@ -16,7 +16,7 @@ La arquitectura sigue el modelo estándar de Frappe:
 
 - **Persistencia y metadatos:** DocTypes definidos en JSON, con campos, relaciones, permisos y configuración de formularios.
 - **Backend:** controladores Python que heredan de `frappe.model.document.Document`. La mayoría son plantillas; `Customer.before_save` construye `full_name` en mayúsculas.
-- **Interfaz:** Frappe Desk con JavaScript, eventos `frappe.ui.form.on`, llamadas `frappe.call`, páginas y Workspaces. No hay una aplicación SPA independiente.
+- **Interfaz:** Frappe Desk con JavaScript, eventos `frappe.ui.form.on`, llamadas `frappe.call`, páginas y Workspaces. El frontend Angular independiente está en `~/front-gym`: sesión, contexto, socios, membresías, cobros, caja, acceso, catálogos y reportes. La configuración técnica y la operación fiscal conservan sus herramientas Frappe.
 - **Reportes:** Script Reports con `execute(filters=None)`, consultas SQL y retorno de columnas/datos; sus archivos JS declaran filtros.
 - **API propia:** `gym_management/public/apiRest.py` contiene el método autenticado `get_company_and_plans(user)`, expuesto con `@frappe.whitelist()`. Su ubicación es atípica: conservar la ruta pública Python existente al modificarla.
 - **Extensiones:** `hooks.py` contiene metadatos y hooks activos de instalación, permisos, eventos, formularios y override de File para la nueva base. El resto de ejemplos comentados no están activos.
@@ -174,3 +174,26 @@ No inventar comandos `npm run dev`, `npm test` o `npm run lint`: no hay scripts 
 Actualizar este archivo cuando cambien los comandos, dependencias, estructura o contratos del proyecto. Distinguir siempre entre configuración declarada, estado del entorno local y funcionalidad efectivamente implementada. Para cambios exclusivamente documentales, revisar exactitud y diff; no ejecutar migraciones ni pruebas con base de datos innecesariamente.
 
 Las mejoras de Desk y el recorrido de caja están descritos en [docs/USO_DEL_DESK.md](docs/USO_DEL_DESK.md). `api/cash.py` es transporte y `cash.py` adapta el alcance GYM a los servicios de Restaurante; no duplicar el motor financiero ni ampliar permisos de recepción. `public/js/desk.js` contiene únicamente ayudas de presentación; el servidor sigue autorizando cada operación.
+
+La base Angular usa `api/context.py::get_context` para restaurar el contexto autenticado y obtener CSRF en memoria. Mantener `user` y `csrf_token` como campos adicionales, sin quitar los existentes ni habilitar Guest. La paleta inicial del frontend está centralizada; no duplicar reglas de negocio en Angular.
+
+La entrega Angular 0.2.0 consume `permissions_by_business` y `today` del contexto, además de los campos anteriores. Mantener permisos de negocio dinámicos, reintentos de contratación/cobro y privacidad de perfiles visitantes; no sustituirlos por roles o cálculos locales. `get_membership_summary` sugiere una fecha de renovación, pero el controlador conserva la validación definitiva de las fechas.
+
+Angular 0.3.0 añade retiros/historial/detalle de caja, flujo fiscal y configuración
+operativa. `configuration.py` adapta Core; no incorpora otro sistema de roles ni
+contraseñas por defecto. Mantener listas explícitas de campos y permisos de
+administrador. Cada sede tiene establecimiento propio; preservar esa relación
+cuando existe historial de caja. Los retiros usan el lock de apertura y la clave
+opcional del motor Restaurante; no duplicar transacciones en GYM ni usar claves
+nuevas automáticamente después de perder una respuesta. La creación de cuentas,
+licencias y configuración tributaria avanzada continúa en Frappe. Correcciones
+fiscales y devoluciones vinculadas siguen pendientes.
+
+La identificación de `GYM Member` es opcional. Conservar normalización a NULL,
+índice por negocio/tipo/número y el perfil sin Lite. El cliente fiscal se prepara
+mediante `billing/customers.py` y los RPC de `api/invoicing.py`, con permisos de
+perfil/contrato y `customers.manage/read`; recepción no obtiene permisos fiscales.
+No aceptar enlaces fiscales o flags confiados desde CRUD: el vínculo usa contexto
+interno del caso de uso. No sobrescribir clientes Lite ni comprobantes históricos
+al corregir la identificación del socio. La migración aditiva está en
+`patches/add_member_identity.py`; consultar `docs/SOCIOS_Y_CLIENTES_FISCALES.md`.

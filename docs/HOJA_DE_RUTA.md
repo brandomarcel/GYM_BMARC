@@ -124,7 +124,7 @@ Cierre: piloto operativo validado, restauración ensayada y extracción demostra
 
 ## 5. Próximo entregable
 
-La prioridad indicada por el usuario fue dejar primero Frappe configurado antes de crear Angular. El piloto `gym_bmarc` ya tiene el negocio de demostración, sede, cuentas, tres planes y terminal preparados según [PILOTO_LOCAL.md](PILOTO_LOCAL.md). La siguiente fase será completar la experiencia de GYM en un proyecto Angular independiente, consumiendo las APIs de panel/asistencias y los casos de uso existentes. La administración y configuración de negocios permanece en Frappe: ver [CONFIGURACION_RAPIDA.md](CONFIGURACION_RAPIDA.md). El backend operativo está implementado según [API_OPERATIVA.md](API_OPERATIVA.md); el frontend aún no está creado.
+La prioridad indicada por el usuario fue dejar primero Frappe configurado antes de crear Angular. El piloto `gym_bmarc` ya tiene el negocio de demostración, sede, cuentas, tres planes y terminal preparados según [PILOTO_LOCAL.md](PILOTO_LOCAL.md). La siguiente fase será completar la experiencia de GYM en un proyecto Angular independiente, consumiendo las APIs de panel/asistencias y los casos de uso existentes. La administración y configuración de negocios permanece en Frappe: ver [CONFIGURACION_RAPIDA.md](CONFIGURACION_RAPIDA.md). El backend operativo está implementado según [API_OPERATIVA.md](API_OPERATIVA.md); la base Angular independiente ya está creada en `~/front-gym`, con login, contexto y panel de lectura. La operación Angular 0.2.0 se describe al final de esta hoja de ruta.
 
 En la línea fiscal sigue pendiente la corrección vinculada: nota de crédito, conciliación del contrato/aplicaciones y devolución o saldo a favor explícito, con proveedor simulado. La etapa 4.3 ya integra emisión/consulta Lite, formas/plazos fiscales y conservación de identidad ante fallos; falta esa corrección para cerrar la etapa 4. Las pruebas no emiten al SRI. Definir impuestos incluidos y momento/agrupación de facturación, sin duplicar los abonos como nuevos ingresos. La etapa 3 está validada en sitio aislado; la preparación demo de `gym_bmarc` ya cuenta con respaldo previo y validación de acceso; incorporar datos reales requiere su propio alcance e inventario. No confundir recibos internos con emisión electrónica ni dar por terminada la operación SaaS.
 
@@ -139,3 +139,98 @@ Validación: 117 pruebas GYM aprobadas en el sitio aislado. Recorrido Chromium
 de administrador y recepción: apertura con fondo USD 10, cobro USD 20, acceso
 permitido y cierre USD 30 sin errores JavaScript. Los datos sintéticos fueron
 retirados antes de la suite para evitar colisiones de nombres de usuario.
+
+## Base Angular independiente — 2026-10-18
+
+Se creó `~/front-gym`, tomando la familia visual de `front-restaurante2025`.
+Incluye login/cierre por sesión Frappe, CSRF en memoria, selección de negocio/sede
+validada contra el servidor, rutas diferidas, tema claro/oscuro y panel real de
+recepción. La paleta inicial se mantiene centralizada para cambiarla después.
+
+`get_context` añade `user` y `csrf_token` sin quitar campos existentes y rechaza
+usuarios Guest o deshabilitados. No hay JWT ni claves API en el frontend.
+
+Validación: build de producción aprobado, 11 pruebas unitarias Angular, prueba
+Playwright de entrada móvil, 2 pruebas backend de contexto y recorrido Chromium
+real en sitio aislado (login, dos negocios, sede, recarga, tema, móvil y logout).
+No se modificó el Angular Restaurante ni se desplegó a producción.
+
+Pendientes: pantallas Angular de socios, membresías, promociones, cobros, caja,
+acceso y reportes. Durante esta etapa siguen operándose desde el Desk existente.
+
+## Operación Angular 0.2.0 — 2026-10-18
+
+Se incorporaron socios (búsqueda, alta y edición), contratación y edición de
+borradores, confirmación, renovación, promociones individuales, descuentos
+manuales autorizados, cobros/abonos y anulaciones autorizadas. Caja permite
+apertura para cajero, consulta y cierre por el administrador; acceso registra
+el resultado por código y los reportes muestran asistencias y saldos.
+Los planes y promociones se administran según permisos Core. La configuración
+técnica de negocios, usuarios, licencias y sedes continúa en Frappe.
+
+Las pantallas usan CRUD Frappe con sus controladores y APIs de casos de uso
+existentes. No se duplican cálculos de precios, saldos, acceso o cierre.
+El contexto añade permisos por negocio y fecha del sitio; el resumen de
+membresía añade una fecha sugerida para renovar. No hay cambios de esquema.
+
+Validación Angular: build de producción, 19 pruebas unitarias y 2 Playwright
+con APIs simuladas. Recorridos Chromium reales en sitio aislado: plan USD 30,
+promoción 10 %, total USD 27, abono USD 13,50 con mínimo 50 %, acceso permitido
+y cierre USD 23,50 con fondo USD 10. También renovación sin solapamiento,
+crédito pendiente/autorizado, anulación de recibo permitida, rechazo de anulación
+de caja cerrada y anulación de contrato sin cobros. Las fixtures se retiraron.
+
+Siguen pendientes en Angular: emisión/correcciones fiscales, grupos 2×1 y
+beneficios por tiempo, retiros/historial avanzado de caja, exportación y ajustes
+técnicos. Los colores se mantienen por decisión del usuario.
+
+Regresión backend posterior a retirar las fixtures: 120 pruebas GYM aprobadas
+en `gym_stage2_test.localhost`. No se ejecutó la suite sobre el piloto.
+
+## Angular 0.3.0 — Caja, fiscal y configuración
+
+Se conectaron los puntos 1, 2 y 5 solicitados:
+
+- Retiros con motivo y clave de reintento, historial paginado de turnos por
+  cajero/sucursal/fechas y detalle de cierre/retiros. El motor Restaurante
+  comparte el lock de apertura con cierres y recibos; el reintento no crea
+  otro retiro. Continúan los permisos de administración de caja.
+- Facturación desde la membresía: búsquedas, vista previa y borrador, aplicación
+  y reverso de recibos, formas/plazos pendientes, confirmación de emisión,
+  consulta posterior y enlaces PDF/XML de Lite. Se conserva el flujo fiscal
+  autorizado, la identidad reservada y la separación entre facturar y cobrar.
+- Configuración de sucursales, roles de cuentas existentes, acceso del personal
+  a sedes y terminales. El adaptador valida el alcance GYM y delega en Core.
+  Cuentas nuevas, licencias y configuración tributaria avanzada siguen en Frappe.
+
+Ver [guía de uso](ANGULAR_CAJA_FISCAL_CONFIGURACION.md). No hay cambios de esquema
+ni nuevas dependencias. Las correcciones/devoluciones fiscales vinculadas,
+promociones grupales/tiempo, exportaciones y operación SaaS mantienen sus pendientes.
+
+Validación de 0.3.0: build de producción y formato aprobados, 22 pruebas Angular,
+5 Playwright con APIs simuladas y 128 pruebas backend GYM aprobadas en
+`gym_stage2_test.localhost`. Recorrido Chromium contra Frappe real: guardar sede,
+apertura USD 10, retiro USD 3, cierre USD 7 sin diferencia, historial/detalle,
+recibo USD 30, búsquedas fiscales, vista previa/borrador, aplicación del recibo y
+proveedor simulado con código 70 seguido de autorización por consulta. Móvil sin
+desbordamiento y sin errores JavaScript. Las fixtures y los servidores temporales
+se retiraron; el piloto no recibió escrituras de pruebas. Las descargas reutilizan
+las rutas Lite existentes; no se validó aquí un XML entregado por un proveedor real.
+
+## Identificación opcional y cliente fiscal del socio — 2026-10-19
+
+El formulario Angular permite registrar socios sin identificación y completar
+cédula/RUC/pasaporte y dirección después. La pantalla fiscal añade selección
+explícita entre datos del socio y otro cliente pagador, formulario prellenado y
+resumen del cliente elegido. El backend reutiliza clientes Lite por negocio sin
+sobrescribirlos ni duplicar ingresos. Conserva permisos, aislamiento por sede,
+reintentos y protección del vínculo frente al CRUD genérico. Ver
+[SOCIOS_Y_CLIENTES_FISCALES.md](SOCIOS_Y_CLIENTES_FISCALES.md).
+
+Migración aditiva del DocType y su índice, aplicada al piloto después de respaldo.
+El registro sin identificación sigue permitido para datos nuevos y existentes.
+
+Validación: 135 pruebas backend en sitio aislado, 22 unitarias Angular y 7
+Playwright con APIs simuladas, más recorrido Chromium contra Frappe real de
+perfil → cliente fiscal reutilizado → borrador. Móvil sin desbordamiento y sin
+errores JavaScript. No se emitió al SRI ni se generaron cobros de prueba.

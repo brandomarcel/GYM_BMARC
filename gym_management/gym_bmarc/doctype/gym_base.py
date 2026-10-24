@@ -23,6 +23,39 @@ class GymDocument(Document):
 			frappe.throw(_("Estado de gimnasio no válido."))
 		if self.doctype == "GYM Branch":
 			self.validate_code("branch_code")
+			if self.establishment and frappe.db.exists(
+				"GYM Branch",
+				{
+					"business": self.business,
+					"establishment": self.establishment,
+					"name": ["!=", self.name or ""],
+				},
+			):
+				frappe.throw(
+					_("Cada sucursal debe usar su propio establecimiento para identificar sus cajas.")
+				)
+			if (
+				previous
+				and previous.establishment != self.establishment
+				and previous.establishment
+				and ("facturada_restaurante" in frappe.get_installed_apps())
+			):
+				terminals = frappe.get_all(
+					"FacturADA POS Terminal",
+					filters={
+						"business": self.business,
+						"establishment": previous.establishment,
+					},
+					pluck="name",
+				)
+				if terminals and frappe.db.exists(
+					"FacturADA Restaurant Cash Opening",
+					{
+						"business": self.business,
+						"pos_terminal": ["in", terminals],
+					},
+				):
+					frappe.throw(_("Conserve el establecimiento de una sucursal con historial de caja."))
 			if (
 				self.establishment
 				and frappe.db.get_value("FacturADA Establishment", self.establishment, "business")
