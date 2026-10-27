@@ -1,0 +1,114 @@
+{
+  "doctype": "DocType",
+  "name": "GYM Class",
+  "module": "Gym BMARC",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "allow_rename": 0,
+  "track_changes": 1,
+  "make_attachments_public": 0,
+  "fields": [
+    {
+      "fieldname": "business",
+      "fieldtype": "Link",
+      "label": "Negocio",
+      "options": "FacturADA Business",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "branch",
+      "fieldtype": "Link",
+      "label": "Sucursal",
+      "options": "GYM Branch",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "class_name",
+      "fieldtype": "Data",
+      "label": "Clase",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "instructor",
+      "fieldtype": "Data",
+      "label": "Instructor"
+    },
+    {
+      "fieldname": "weekday",
+      "fieldtype": "Select",
+      "label": "Día de la semana",
+      "options": "Lunes\nMartes\nMiércoles\nJueves\nViernes\nSábado\nDomingo",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "start_time",
+      "fieldtype": "Time",
+      "label": "Hora de inicio",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "duration_minutes",
+      "fieldtype": "Int",
+      "label": "Duración (minutos)",
+      "reqd": 1,
+      "default": "60"
+    },
+    {
+      "fieldname": "capacity",
+      "fieldtype": "Int",
+      "label": "Cupo",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Estado",
+      "options": "Activo\nInactivo",
+      "default": "Activo",
+      "reqd": 1,
+      "in_list_view": 1
+    }
+  ],
+  "field_order": [
+    "business",
+    "branch",
+    "class_name",
+    "instructor",
+    "weekday",
+    "start_time",
+    "duration_minutes",
+    "capacity",
+    "status"
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "create": 1,
+      "write": 1,
+      "delete": 1,
+      "print": 1
+    },
+    {
+      "role": "GYM User",
+      "read": 1,
+      "create": 1,
+      "write": 1,
+      "delete": 1,
+      "print": 1
+    }
+  ],
+  "title_field": "class_name",
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "actions": [],
+  "links": [],
+  "states": []
+}

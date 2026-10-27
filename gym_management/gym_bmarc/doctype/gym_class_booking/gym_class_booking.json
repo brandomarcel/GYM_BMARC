@@ -1,0 +1,127 @@
+{
+  "doctype": "DocType",
+  "name": "GYM Class Booking",
+  "module": "Gym BMARC",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "allow_rename": 0,
+  "track_changes": 1,
+  "make_attachments_public": 0,
+  "fields": [
+    {
+      "fieldname": "business",
+      "fieldtype": "Link",
+      "label": "Negocio",
+      "options": "FacturADA Business",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "branch",
+      "fieldtype": "Link",
+      "label": "Sucursal",
+      "options": "GYM Branch",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "gym_class",
+      "fieldtype": "Link",
+      "label": "Clase",
+      "options": "GYM Class",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "session_date",
+      "fieldtype": "Date",
+      "label": "Fecha de la clase",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "member",
+      "fieldtype": "Link",
+      "label": "Socio",
+      "options": "GYM Member",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "membership",
+      "fieldtype": "Link",
+      "label": "Membresía evaluada",
+      "options": "GYM Membership",
+      "read_only": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Estado",
+      "options": "Reservada\nCancelada",
+      "default": "Reservada",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "cancelled_at",
+      "fieldtype": "Datetime",
+      "label": "Cancelada el",
+      "read_only": 1
+    },
+    {
+      "fieldname": "cancelled_by",
+      "fieldtype": "Link",
+      "label": "Cancelada por",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "request_key",
+      "fieldtype": "Data",
+      "label": "Clave de reintento",
+      "reqd": 1,
+      "unique": 1,
+      "read_only": 1
+    }
+  ],
+  "field_order": [
+    "business",
+    "branch",
+    "gym_class",
+    "session_date",
+    "member",
+    "membership",
+    "status",
+    "cancelled_at",
+    "cancelled_by",
+    "request_key"
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "create": 1,
+      "write": 1,
+      "delete": 1,
+      "print": 1
+    },
+    {
+      "role": "GYM User",
+      "read": 1,
+      "create": 1,
+      "write": 1,
+      "delete": 1,
+      "print": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "actions": [],
+  "links": [],
+  "states": []
+}

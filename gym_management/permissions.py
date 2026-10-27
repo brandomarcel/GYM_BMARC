@@ -19,6 +19,8 @@ GYM_DOCTYPES = (
 	"GYM Promotion",
 	"GYM Membership",
 	"GYM Attendance",
+	"GYM Class",
+	"GYM Class Booking",
 	"GYM Billing Request",
 )
 FILE_DOCTYPES = (
@@ -37,6 +39,8 @@ PERMISSIONS = {
 	"GYM Promotion": ("gym.plans.read", "gym.plans.manage"),
 	"GYM Membership": ("gym.memberships.read", "gym.memberships.manage"),
 	"GYM Attendance": ("gym.attendance.read", "gym.attendance.record"),
+	"GYM Class": ("gym.classes.read", "gym.classes.manage"),
+	"GYM Class Booking": ("gym.classes.read", "gym.classes.book"),
 	"GYM Billing Request": ("gym.memberships.read", "gym.memberships.read"),
 }
 BRANCH_FIELDS = {
@@ -45,6 +49,8 @@ BRANCH_FIELDS = {
 	"GYM Member": "home_branch",
 	"GYM Membership": "origin_branch",
 	"GYM Attendance": "branch",
+	"GYM Class": "branch",
+	"GYM Class Booking": "branch",
 	"GYM Billing Request": "origin_branch",
 }
 
@@ -110,7 +116,7 @@ def check_document(doc, ptype="read", user=None):
 		require_branch(doc.business, doc.branch, user, allow_inactive=True)
 	elif doc.doctype == "GYM Member":
 		require_branch(doc.business, doc.home_branch, user, allow_inactive=ptype in READ_TYPES)
-	elif doc.doctype in {"GYM Membership", "GYM Attendance"}:
+	elif doc.doctype in {"GYM Membership", "GYM Attendance", "GYM Class", "GYM Class Booking"}:
 		require_branch(
 			doc.business, doc.get(BRANCH_FIELDS[doc.doctype]), user, allow_inactive=ptype in READ_TYPES
 		)
@@ -318,3 +324,11 @@ def prevent_sharing(doc, method=None):
 
 def promotion_query(user=None):
 	return scope_condition("GYM Promotion", user)
+
+
+def class_query(user=None):
+	return scope_condition("GYM Class", user)
+
+
+def class_booking_query(user=None):
+	return scope_condition("GYM Class Booking", user)
