@@ -5,6 +5,18 @@ El usuario autorizó esta mejora del Desk el 2026-10-18 para operar y administra
 el piloto con más facilidad. Angular sigue previsto como proyecto independiente;
 la lógica y los permisos permanecen en Frappe.
 
+## Empezar: «Cómo funciona el gimnasio»
+
+La página `gym-guide` (primer acceso del Workspace GYM y botón en el Inicio) explica
+la jornada en seis pasos, el significado de negocio, sucursal, plan, membresía, cobro
+y factura, y quién hace qué. Es texto estático con accesos directos: no lee ni escribe
+datos. Si cambia el flujo operativo, actualizar `page/gym_guide/gym_guide.js` junto con
+este documento.
+
+Los Workspaces heredados `Principal`, `Membresias` y `Reportes` (2024) siguen
+publicados y usan los DocTypes antiguos (`Customer`, `memberships_register`);
+conviene decidir con el creador si se ocultan para que no se confundan con GYM.
+
 ## Recorrido diario
 
 1. Abrir **Inicio del gimnasio** (`/app/gym-home`). Elegir negocio y sucursal.

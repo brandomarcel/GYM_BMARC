@@ -16,6 +16,7 @@ frappe.pages["gym-home"].on_page_load = function (wrapper) {
 		),
 		"text-muted"
 	);
+	gym.desk.button(body, __("¿Cómo funciona el gimnasio?"), () => frappe.set_route("gym-guide"));
 	const business = gym.desk.selector(body, __("Negocio"), "home-business");
 	const branch = gym.desk.selector(body, __("Sucursal"), "home-branch");
 	const actions = document.createElement("div");

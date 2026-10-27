@@ -1,0 +1,17 @@
+{
+  "doctype": "Page",
+  "name": "gym-guide",
+  "page_name": "gym-guide",
+  "module": "Gym BMARC",
+  "standard": "Yes",
+  "title": "Cómo funciona el gimnasio",
+  "system_page": 0,
+  "roles": [
+    {
+      "role": "GYM User"
+    },
+    {
+      "role": "System Manager"
+    }
+  ]
+}
