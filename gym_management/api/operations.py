@@ -8,6 +8,7 @@ from gym_management.operations import (
 	income_report,
 	list_memberships as memberships_list,
 	members_report,
+	onboarding_steps,
 	reception_panel,
 )
 
@@ -40,3 +41,8 @@ def get_dashboard_insights(business, branch=None):
 @frappe.whitelist(methods=["GET", "POST"])
 def list_memberships(business, branch=None, view="all", search="", member=None, page=1):
 	return memberships_list(business, branch, view, search, member, page)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_onboarding(business, branch):
+	return onboarding_steps(business, branch)

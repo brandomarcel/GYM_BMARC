@@ -9,6 +9,7 @@ from frappe.utils import add_days, nowdate
 from gym_management.api.memberships import record_attendance
 from gym_management.api.operations import (
 	get_dashboard_insights,
+	get_onboarding,
 	get_reception_panel,
 	list_attendance,
 	list_memberships,
@@ -269,6 +270,17 @@ class TestOperations(FrappeTestCase):
 		):
 			with self.assertRaises(frappe.PermissionError):
 				list_memberships(business, branch)
+
+	def test_onboarding_marks_what_exists_and_denies_foreign_scope(self):
+		self.fixture.act_as()
+		data = get_onboarding(self.business, self.branch)
+		done = {row["key"]: row["done"] for row in data["steps"]}
+		self.assertEqual(done, {"plan": True, "member": True, "membership": True, "attendance": False})
+		self.assertFalse(data["completed"])
+		self.attendance()
+		self.assertTrue(get_onboarding(self.business, self.branch)["completed"])
+		with self.assertRaises(frappe.PermissionError):
+			get_onboarding(self.business, self.fixture.other_branch.name)
 
 
 class TestIncomeReport(FrappeTestCase):

@@ -456,3 +456,19 @@ def list_memberships(business, branch=None, view="all", search="", member=None, 
 		"view": view,
 		"today": today,
 	}
+
+
+def onboarding_steps(business, branch):
+	"""First-run guide for a new gym: what exists already and what to do next (counts only)."""
+	for permission in ("gym.memberships.read", "gym.plans.read"):
+		require_access(business, permission)
+	require_branch(business, branch, allow_inactive=True)
+	scoped = {"business": business}
+	steps = [
+		("plan", frappe.db.count("GYM Membership Plan", {**scoped, "status": "Activo"})),
+		("member", frappe.db.count("GYM Member", {**scoped, "home_branch": branch})),
+		("membership", frappe.db.count("GYM Membership", {**scoped, "origin_branch": branch, "docstatus": 1})),
+		("attendance", frappe.db.count("GYM Attendance", {**scoped, "branch": branch})),
+	]
+	rows = [{"key": key, "count": count, "done": count > 0} for key, count in steps]
+	return {"steps": rows, "completed": all(row["done"] for row in rows)}
