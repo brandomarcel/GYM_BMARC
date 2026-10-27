@@ -7,7 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
 from gym_management.api.memberships import record_attendance
-from gym_management.api.operations import get_reception_panel, list_attendance
+from gym_management.api.operations import get_dashboard_insights, get_reception_panel, list_attendance
 from gym_management.api.setup import get_setup_businesses, get_setup_checklist
 from gym_management.tests import test_memberships
 
@@ -202,6 +202,34 @@ class TestOperations(FrappeTestCase):
 		self.assertEqual(cards["expired_contracts"], 1)
 		self.assertEqual(cards["contracts_with_balance"], 3)
 		self.assertEqual(cards["outstanding"], 90)
+
+
+	def test_dashboard_insights_count_days_hours_and_hide_income_from_reception(self):
+		self.receipt()
+		self.attendance()
+		self.attendance()
+		self.fixture.act_as()
+		data = get_dashboard_insights(self.business, self.branch)
+		self.assertEqual(len(data["attendance"]), 14)
+		today = data["attendance"][-1]
+		self.assertEqual(today["date"], nowdate())
+		self.assertEqual(today["allowed"] + today["denied"], 2)
+		self.assertEqual(sum(day["allowed"] for day in data["attendance"][:-1]), 0)
+		self.assertEqual(len(data["hours"]), 24)
+		self.assertEqual(sum(h["total"] for h in data["hours"]), today["allowed"])
+		self.assertEqual(data["new_memberships"], 1)
+		self.assertIsNone(data["month_income"])
+		frappe.set_user("Administrator")
+		self.assertEqual(get_dashboard_insights(self.business, self.branch)["month_income"]["memberships"], 10)
+
+	def test_dashboard_insights_deny_foreign_business_and_branch(self):
+		self.fixture.act_as()
+		for business, branch in (
+			(self.fixture.businesses[1].name, self.fixture.branches[1].name),
+			(self.business, self.fixture.other_branch.name),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				get_dashboard_insights(business, branch)
 
 
 class TestIncomeReport(FrappeTestCase):

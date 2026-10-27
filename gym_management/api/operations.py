@@ -2,7 +2,13 @@
 
 import frappe
 
-from gym_management.operations import attendance_history, income_report, members_report, reception_panel
+from gym_management.operations import (
+	attendance_history,
+	dashboard_insights,
+	income_report,
+	members_report,
+	reception_panel,
+)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -23,3 +29,8 @@ def get_income_report(business, from_date, to_date, branch=None):
 @frappe.whitelist(methods=["GET", "POST"])
 def get_members_report(business, branch=None):
 	return members_report(business, branch)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_dashboard_insights(business, branch=None):
+	return dashboard_insights(business, branch)

@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import frappe
+from facturada_core.api.business import has_business_permission
 from frappe import _
 from frappe.utils import add_days, cint, getdate, nowdate
 
@@ -285,3 +286,82 @@ def members_report(business, branch=None):
 		"birthdays": birthdays,
 		"today": today,
 	}
+
+
+def dashboard_insights(business, branch=None, trend_days=14, peak_days=30):
+	"""Trends for the owner's dashboard: attendance per day, peak hours, sign-ups and month income.
+
+	Month income is only included for users who may view reports; everything is scoped like the panel.
+	"""
+	for permission in ("gym.memberships.read", "gym.attendance.read"):
+		require_access(business, permission)
+	if branch:
+		require_branch(business, branch, allow_inactive=True)
+	today = getdate(nowdate())
+	trend_days, peak_days = min(max(cint(trend_days), 1), 31), min(max(cint(peak_days), 1), 90)
+	trend_from, peak_from = today - timedelta(days=trend_days - 1), today - timedelta(days=peak_days - 1)
+	params = {"business": business, "today": today + timedelta(days=1), "branch": branch}
+
+	attendance_scope = scope_condition("GYM Attendance") + " AND `tabGYM Attendance`.business = %(business)s"
+	if branch:
+		attendance_scope += " AND `tabGYM Attendance`.branch = %(branch)s"
+	per_day = {
+		str(row.day): row
+		for row in frappe.db.sql(
+			f"""SELECT DATE(recorded_at) AS day,
+			COALESCE(SUM(result = 'Permitido'), 0) AS allowed, COALESCE(SUM(result = 'Denegado'), 0) AS denied
+			FROM `tabGYM Attendance` WHERE {attendance_scope}
+			AND recorded_at >= %(from)s AND recorded_at < %(today)s GROUP BY DATE(recorded_at)""",
+			{**params, "from": trend_from},
+			as_dict=True,
+		)
+	}
+	attendance = []
+	for offset in range(trend_days):
+		day = trend_from + timedelta(days=offset)
+		row = per_day.get(str(day))
+		attendance.append(
+			{"date": str(day), "allowed": int(row.allowed) if row else 0, "denied": int(row.denied) if row else 0}
+		)
+	by_hour = {
+		int(row.hour): int(row.total)
+		for row in frappe.db.sql(
+			f"""SELECT HOUR(recorded_at) AS hour, COUNT(*) AS total FROM `tabGYM Attendance`
+			WHERE {attendance_scope} AND result = 'Permitido'
+			AND recorded_at >= %(from)s AND recorded_at < %(today)s GROUP BY HOUR(recorded_at)""",
+			{**params, "from": peak_from},
+			as_dict=True,
+		)
+	}
+	hours = [{"hour": hour, "total": by_hour.get(hour, 0)} for hour in range(24)]
+
+	member_scope = scope_condition("GYM Member") + " AND `tabGYM Member`.business = %(business)s"
+	membership_scope = (
+		scope_condition("GYM Membership")
+		+ " AND `tabGYM Membership`.business = %(business)s AND `tabGYM Membership`.docstatus = 1"
+	)
+	if branch:
+		member_scope += " AND `tabGYM Member`.home_branch = %(branch)s"
+		membership_scope += " AND `tabGYM Membership`.origin_branch = %(branch)s"
+	window = {**params, "from": peak_from}
+	new_members = frappe.db.sql(
+		f"SELECT COUNT(*) FROM `tabGYM Member` WHERE {member_scope} AND creation >= %(from)s", window
+	)[0][0]
+	new_memberships = frappe.db.sql(
+		f"SELECT COUNT(*) FROM `tabGYM Membership` WHERE {membership_scope} AND start_date >= %(from)s",
+		window,
+	)[0][0]
+	insights = {
+		"business": business,
+		"branch": branch or None,
+		"attendance": attendance,
+		"hours": hours,
+		"peak_days": peak_days,
+		"new_members": int(new_members),
+		"new_memberships": int(new_memberships),
+		"month_income": None,
+	}
+	if has_business_permission(business, "gym.reports.view"):
+		income = income_report(business, today.replace(day=1), today, branch)
+		insights["month_income"] = {"from": str(today.replace(day=1)), **income["totals"]}
+	return insights
