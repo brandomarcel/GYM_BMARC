@@ -7,7 +7,12 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
 from gym_management.api.memberships import record_attendance
-from gym_management.api.operations import get_dashboard_insights, get_reception_panel, list_attendance
+from gym_management.api.operations import (
+	get_dashboard_insights,
+	get_reception_panel,
+	list_attendance,
+	list_memberships,
+)
 from gym_management.api.setup import get_setup_businesses, get_setup_checklist
 from gym_management.tests import test_memberships
 
@@ -230,6 +235,40 @@ class TestOperations(FrappeTestCase):
 		):
 			with self.assertRaises(frappe.PermissionError):
 				get_dashboard_insights(business, branch)
+
+	def test_membership_list_derives_state_balance_and_counts_per_view(self):
+		self.receipt()
+		self.fixture.act_as()
+		data = list_memberships(self.business, self.branch)
+		row = data["data"][0]
+		self.assertEqual(row["name"], self.contract.name)
+		self.assertEqual(row["state"], "expiring")
+		self.assertEqual((row["paid"], row["outstanding"]), (10, 20))
+		self.assertTrue(row["member_name"])
+		self.assertEqual(
+			{key: data["counts"][key] for key in ("all", "active", "expiring", "balance", "expired", "draft")},
+			{"all": 1, "active": 1, "expiring": 1, "balance": 1, "expired": 0, "draft": 0},
+		)
+		self.assertEqual(len(list_memberships(self.business, self.branch, "balance")["data"]), 1)
+		self.assertEqual(list_memberships(self.business, self.branch, "expired")["data"], [])
+
+	def test_membership_list_searches_by_member_and_rejects_unknown_views(self):
+		self.fixture.act_as()
+		name = list_memberships(self.business, self.branch)["data"][0]["member_name"]
+		found = list_memberships(self.business, self.branch, search=name.split()[0])
+		self.assertEqual(len(found["data"]), 1)
+		self.assertEqual(list_memberships(self.business, self.branch, search="zzz-no-existe")["data"], [])
+		with self.assertRaises(frappe.ValidationError):
+			list_memberships(self.business, self.branch, view="otra")
+
+	def test_membership_list_denies_foreign_scope(self):
+		self.fixture.act_as()
+		for business, branch in (
+			(self.fixture.businesses[1].name, self.fixture.branches[1].name),
+			(self.business, self.fixture.other_branch.name),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				list_memberships(business, branch)
 
 
 class TestIncomeReport(FrappeTestCase):

@@ -5,7 +5,7 @@ from datetime import timedelta
 import frappe
 from facturada_core.api.business import has_business_permission
 from frappe import _
-from frappe.utils import add_days, cint, getdate, nowdate
+from frappe.utils import add_days, cint, cstr, getdate, nowdate
 
 from gym_management.permissions import require_access, require_branch, scope_condition
 
@@ -365,3 +365,94 @@ def dashboard_insights(business, branch=None, trend_days=14, peak_days=30):
 		income = income_report(business, today.replace(day=1), today, branch)
 		insights["month_income"] = {"from": str(today.replace(day=1)), **income["totals"]}
 	return insights
+
+
+MEMBERSHIP_VIEWS = {
+	"all": "1=1",
+	"active": "m.docstatus = 1 AND m.start_date <= %(today)s AND m.end_date >= %(today)s",
+	"expiring": "m.docstatus = 1 AND m.end_date BETWEEN %(today)s AND %(until)s",
+	"expired": "m.docstatus = 1 AND m.end_date < %(today)s",
+	"balance": "m.docstatus = 1 AND {balance} > 0",
+	"frozen": "m.docstatus = 1 AND m.frozen_from <= %(today)s AND m.frozen_until >= %(today)s",
+	"draft": "m.docstatus = 0",
+	"cancelled": "m.docstatus = 2",
+}
+# Display state, first match wins; the Angular screen only maps these names to labels.
+MEMBERSHIP_STATE = """CASE
+	WHEN m.docstatus = 2 THEN 'cancelled'
+	WHEN m.docstatus = 0 THEN 'draft'
+	WHEN m.frozen_from <= %(today)s AND m.frozen_until >= %(today)s THEN 'frozen'
+	WHEN m.end_date < %(today)s THEN 'expired'
+	WHEN m.start_date > %(today)s THEN 'upcoming'
+	WHEN m.end_date <= %(until)s THEN 'expiring'
+	ELSE 'active' END"""
+
+
+def list_memberships(business, branch=None, view="all", search="", member=None, page=1, page_size=20, horizon_days=7):
+	"""Memberships with plan, derived state and balance, plus a count for every view."""
+	for permission in ("gym.memberships.read", "gym.payments.read"):
+		require_access(business, permission)
+	if branch:
+		require_branch(business, branch, allow_inactive=True)
+	if view not in MEMBERSHIP_VIEWS:
+		frappe.throw(_("Vista de membresías no válida."))
+	page, page_size = max(cint(page), 1), min(max(cint(page_size), 1), 50)
+	today = getdate(nowdate())
+	params = {
+		"business": business,
+		"today": today,
+		"until": today + timedelta(days=min(max(cint(horizon_days), 1), 90)),
+	}
+	if "facturada_lite" in frappe.get_installed_apps():
+		join = """LEFT JOIN (SELECT source_name, SUM(amount) AS paid FROM `tabFacturADA Payment Receipt`
+		WHERE business = %(business)s AND source_doctype = 'GYM Membership' AND docstatus = 1
+		GROUP BY source_name) receipts ON receipts.source_name = m.name"""
+		paid = "COALESCE(receipts.paid, 0)"
+	else:
+		join, paid = "", "0"
+	balance = f"GREATEST(m.total - {paid}, 0)"
+	scope = scope_condition("GYM Membership").replace("`tabGYM Membership`", "m")
+	base = f"{scope} AND m.business = %(business)s"
+	if branch:
+		base += " AND m.origin_branch = %(branch)s"
+		params["branch"] = branch
+	if member:
+		base += " AND m.member = %(member)s"
+		params["member"] = member
+	member_scope = scope_condition("GYM Member").replace("`tabGYM Member`", "person")
+	source = f"""`tabGYM Membership` m {join}
+		LEFT JOIN `tabGYM Member` person ON person.name = m.member
+		AND person.business = m.business AND {member_scope}
+		LEFT JOIN `tabGYM Membership Plan` plan ON plan.name = m.plan"""
+	counts = frappe.db.sql(
+		"SELECT "
+		+ ", ".join(
+			f"COALESCE(SUM({predicate.format(balance=balance)}), 0) AS `{key}`"
+			for key, predicate in MEMBERSHIP_VIEWS.items()
+		)
+		+ f" FROM {source} WHERE {base}",
+		params,
+		as_dict=True,
+	)[0]
+	where = f"{base} AND {MEMBERSHIP_VIEWS[view].format(balance=balance)}"
+	text = cstr(search).strip()
+	if text:
+		where += " AND (person.full_name LIKE %(text)s OR person.member_code LIKE %(text)s OR m.name LIKE %(text)s)"
+		params["text"] = f"%{text}%"
+	order = "m.end_date ASC" if view in {"expiring", "balance"} else "m.end_date DESC"
+	rows = frappe.db.sql(
+		f"""SELECT m.name, m.member, person.full_name AS member_name, person.member_code,
+		person.phone AS member_phone, plan.plan_name, m.start_date, m.end_date, m.docstatus,
+		m.total, {paid} AS paid, {balance} AS outstanding, {MEMBERSHIP_STATE} AS state
+		FROM {source} WHERE {where} ORDER BY {order}, m.name ASC
+		LIMIT {page_size + 1} OFFSET {(page - 1) * page_size}""",
+		params,
+		as_dict=True,
+	)
+	return {
+		"data": rows[:page_size],
+		"has_next": len(rows) > page_size,
+		"counts": {key: int(value) for key, value in counts.items()},
+		"view": view,
+		"today": today,
+	}
