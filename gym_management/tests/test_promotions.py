@@ -202,6 +202,18 @@ class TestPromotions(FrappeTestCase):
 		rows = list_promotions(self.business, self.plan.name, self.branch)
 		self.assertEqual([row.name for row in rows], [self.promo.name])
 
+	def test_discovery_can_explain_why_a_campaign_does_not_apply(self):
+		inactive = self.campaign(status="Inactivo")
+		future = self.campaign(valid_from=add_days(nowdate(), 1))
+		expired = self.campaign(valid_from=add_days(nowdate(), -9), valid_until=add_days(nowdate(), -1))
+		self.fixture.act_as()
+		rows = {r.name: r for r in list_promotions(self.business, self.plan.name, self.branch, include_unavailable=1)}
+		self.assertTrue(rows[self.promo.name].available)
+		self.assertEqual(rows[self.promo.name].reason, "")
+		for campaign, text in ((inactive, "inactiva"), (future, "Empieza"), (expired, "Terminó")):
+			self.assertFalse(rows[campaign.name].available)
+			self.assertIn(text, rows[campaign.name].reason)
+
 	def test_full_discount_preserves_normal_price_and_grants_access_without_money(self):
 		from gym_management.api.memberships import check_access
 

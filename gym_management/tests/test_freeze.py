@@ -46,6 +46,26 @@ class TestMembershipFreeze(FrappeTestCase):
 		self.assertIsNone(resumed.frozen_from)
 		self.assertEqual(self.access()["result"], "Permitido")
 
+	def test_summary_state_follows_membership_state_precedence(self):
+		from gym_management.operations import membership_state
+
+		self.manager()
+		# One-month plan from today: beyond the 7-day horizon, so active.
+		self.assertEqual(get_membership_summary(self.contract.name)["state"], "active")
+		freeze.freeze(self.contract.name, 5, "Viaje")
+		self.assertEqual(get_membership_summary(self.contract.name)["state"], "frozen")
+		row = frappe._dict(
+			docstatus=1, start_date="2030-01-01", end_date="2030-01-31", frozen_from=None, frozen_until=None
+		)
+		self.assertEqual(membership_state(row, "2029-12-31"), "upcoming")
+		self.assertEqual(membership_state(row, "2030-01-26"), "expiring")
+		self.assertEqual(membership_state(row, "2030-01-10"), "active")
+		self.assertEqual(membership_state(row, "2030-02-01"), "expired")
+		self.assertEqual(membership_state({**row, "docstatus": 0}, "2030-01-10"), "draft")
+		self.assertEqual(membership_state({**row, "docstatus": 2}, "2030-01-10"), "cancelled")
+		frozen = {**row, "frozen_from": "2030-01-05", "frozen_until": "2030-01-12"}
+		self.assertEqual(membership_state(frozen, "2030-01-10"), "frozen")
+
 	def test_limits_reason_and_double_freeze_are_enforced(self):
 		self.manager()
 		for days, reason in ((0, "x"), (freeze.MAX_FREEZE_DAYS + 1, "x"), (5, "  ")):

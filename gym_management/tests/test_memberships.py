@@ -98,6 +98,23 @@ class TestMemberships(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			doc.save()
 
+	def test_allowed_attendance_returns_reception_context(self):
+		contract = self.contract(self.plan(price=0, plan_name="Plan recepción"))
+		self.fixture.act_as()
+		with patch("gym_management.api.memberships.has_business_permission", return_value=True):
+			first = record_attendance(self.business, self.branch, self.member, "context-access")
+		self.assertEqual(first["result"], "Permitido")
+		self.assertEqual(first["membership"], contract.name)
+		self.assertEqual(first["member_name"], frappe.db.get_value("GYM Member", self.member, "full_name"))
+		self.assertEqual(first["plan_name"], "Plan recepción")
+		self.assertEqual(getdate(first["end_date"]), getdate(contract.end_date))
+		self.assertEqual(first["outstanding"], 0)
+		with patch("gym_management.api.memberships.has_business_permission", return_value=False):
+			retry = record_attendance(self.business, self.branch, self.member, "context-access")
+		self.assertEqual(retry["name"], first["name"])
+		self.assertEqual(retry["plan_name"], "Plan recepción")
+		self.assertNotIn("outstanding", retry)
+
 	def test_attendance_is_allowed_on_membership_start_date(self):
 		contract = self.contract(
 			self.plan(price=0, duration=2, duration_unit="Dias"), start_date=add_days(nowdate(), 2)

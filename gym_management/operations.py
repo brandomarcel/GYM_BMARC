@@ -388,6 +388,31 @@ MEMBERSHIP_STATE = """CASE
 	ELSE 'active' END"""
 
 
+def membership_state(doc, today=None, horizon_days=7):
+	"""Python twin of ``MEMBERSHIP_STATE`` for a single contract (same names and precedence).
+
+	Keep both in step: any change to the SQL CASE must be mirrored here and vice versa.
+	A missing freeze date never matches, as ``NULL <= date`` does not in SQL.
+	"""
+	today = getdate(today or nowdate())
+	until = today + timedelta(days=min(max(cint(horizon_days), 1), 90))
+	docstatus = cint(doc.get("docstatus"))
+	if docstatus == 2:
+		return "cancelled"
+	if docstatus == 0:
+		return "draft"
+	frozen_from, frozen_until = doc.get("frozen_from"), doc.get("frozen_until")
+	if frozen_from and frozen_until and getdate(frozen_from) <= today <= getdate(frozen_until):
+		return "frozen"
+	if getdate(doc.get("end_date")) < today:
+		return "expired"
+	if getdate(doc.get("start_date")) > today:
+		return "upcoming"
+	if getdate(doc.get("end_date")) <= until:
+		return "expiring"
+	return "active"
+
+
 def list_memberships(business, branch=None, view="all", search="", member=None, page=1, page_size=20, horizon_days=7):
 	"""Memberships with plan, derived state and balance, plus a count for every view."""
 	for permission in ("gym.memberships.read", "gym.payments.read"):
@@ -455,6 +480,179 @@ def list_memberships(business, branch=None, view="all", search="", member=None, 
 		"counts": {key: int(value) for key, value in counts.items()},
 		"view": view,
 		"today": today,
+	}
+
+
+MEMBER_PAGE_SIZES = (20, 50, 100)
+MEMBER_EXPORT_LIMIT = 5000
+MEMBER_SORTS = {
+	"name": "p.full_name {direction}",
+	"expiry": "cur.end_date IS NULL, cur.end_date {direction}",
+	"last_access": "att.last_access IS NULL, att.last_access {direction}",
+}
+# Same precedence as MEMBERSHIP_STATE; «none» is a member without any confirmed contract.
+MEMBER_STATES = ("active", "expiring", "expired", "none", "frozen", "upcoming")
+MEMBER_STATE = """CASE
+	WHEN cur.membership IS NULL THEN 'none'
+	WHEN cur.frozen_from <= %(today)s AND cur.frozen_until >= %(today)s THEN 'frozen'
+	WHEN cur.end_date < %(today)s THEN 'expired'
+	WHEN cur.start_date > %(today)s THEN 'upcoming'
+	WHEN cur.end_date <= %(until)s THEN 'expiring'
+	ELSE 'active' END"""
+
+
+def _like(token):
+	"""Literal text for LIKE: the collation already ignores case and accents."""
+	return "%" + cstr(token).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def list_members(
+	business,
+	branch,
+	search="",
+	state="all",
+	sort="name",
+	direction="asc",
+	page=1,
+	page_size=20,
+	horizon_days=7,
+	export=False,
+	member=None,
+	all_branches=False,
+	active_only=False,
+):
+	"""Members with their current contract, derived state, last entry and balance, in one pass.
+
+	The «current» contract is the confirmed one that covers today, else the confirmed one that
+	ends last. Columns the operator may not read (contracts, receipts, attendance) come back as
+	null instead of being computed. ``export`` returns every match (capped) with the ID number.
+	``member`` selects one exact member (any status); ``all_branches`` and ``active_only`` serve the
+	contract screen, where any active member of the business can be chosen.
+	"""
+	require_access(business, "gym.members.read")
+	require_branch(business, branch, allow_inactive=True)
+	if state != "all" and state not in MEMBER_STATES:
+		frappe.throw(_("Estado de socio no válido."))
+	if sort not in MEMBER_SORTS or direction not in ("asc", "desc"):
+		frappe.throw(_("Orden no válido."))
+	page, page_size = max(cint(page), 1), cint(page_size)
+	if not export and page_size not in MEMBER_PAGE_SIZES:
+		frappe.throw(_("Use 20, 50 o 100 socios por página."))
+	today = getdate(nowdate())
+	params = {
+		"business": business,
+		"branch": branch,
+		"today": today,
+		"until": today + timedelta(days=min(max(cint(horizon_days), 1), 90)),
+	}
+	can_contracts = has_business_permission(business, "gym.memberships.read")
+	can_receipts = has_business_permission(business, "gym.payments.read") and (
+		"facturada_lite" in frappe.get_installed_apps()
+	)
+	can_attendance = has_business_permission(business, "gym.attendance.read")
+	if (sort == "expiry" and not can_contracts) or (sort == "last_access" and not can_attendance):
+		sort = "name"
+	if state != "all" and not can_contracts:
+		frappe.throw(_("No tiene acceso a las membresías de esta sucursal."), frappe.PermissionError)
+
+	joins = ""
+	if can_contracts:
+		scope = scope_condition("GYM Membership").replace("`tabGYM Membership`", "m")
+		joins += f"""LEFT JOIN (SELECT ranked.* FROM (
+			SELECT m.name AS membership, m.member, m.plan, m.start_date, m.end_date, m.frozen_from,
+			m.frozen_until, ROW_NUMBER() OVER (PARTITION BY m.member ORDER BY
+				(m.start_date <= %(today)s AND m.end_date >= %(today)s) DESC, m.end_date DESC, m.name DESC) AS rn
+			FROM `tabGYM Membership` m WHERE m.business = %(business)s AND m.docstatus = 1 AND {scope}
+		) ranked WHERE ranked.rn = 1) cur ON cur.member = p.name"""
+	state_sql = MEMBER_STATE if can_contracts else "NULL"
+	select_extra = (
+		", cur.membership, plan.plan_name, cur.start_date, cur.end_date, cur.frozen_until, "
+		"DATEDIFF(cur.end_date, %(today)s) AS days_left"
+		if can_contracts
+		else ", NULL AS membership, NULL AS plan_name, NULL AS start_date, NULL AS end_date, "
+		"NULL AS frozen_until, NULL AS days_left"
+	)
+	if can_contracts:
+		joins += " LEFT JOIN `tabGYM Membership Plan` plan ON plan.name = cur.plan"
+	if can_attendance:
+		scope = scope_condition("GYM Attendance")
+		joins += f"""
+		LEFT JOIN (SELECT member, MAX(recorded_at) AS last_access FROM `tabGYM Attendance`
+		WHERE business = %(business)s AND result = 'Permitido' AND {scope} GROUP BY member) att
+		ON att.member = p.name"""
+	if can_receipts and can_contracts:
+		scope = scope_condition("GYM Membership").replace("`tabGYM Membership`", "bm")
+		joins += f"""
+		LEFT JOIN (SELECT bm.member, SUM(GREATEST(bm.total - COALESCE(r.paid, 0), 0)) AS outstanding
+		FROM `tabGYM Membership` bm LEFT JOIN (SELECT source_name, SUM(amount) AS paid
+			FROM `tabFacturADA Payment Receipt` WHERE business = %(business)s
+			AND source_doctype = 'GYM Membership' AND docstatus = 1 GROUP BY source_name) r
+		ON r.source_name = bm.name WHERE bm.business = %(business)s AND bm.docstatus = 1 AND {scope}
+		GROUP BY bm.member) bal ON bal.member = p.name"""
+	select_extra += ", att.last_access" if can_attendance else ", NULL AS last_access"
+	select_extra += ", COALESCE(bal.outstanding, 0) AS outstanding" if can_receipts and can_contracts else ", NULL AS outstanding"
+
+	member_scope = scope_condition("GYM Member").replace("`tabGYM Member`", "p")
+	base = f"{member_scope} AND p.business = %(business)s"
+	if not all_branches:
+		base += " AND p.home_branch = %(branch)s"
+	if member:
+		base += " AND p.name = %(member)s"
+		params["member"] = member
+	elif active_only:
+		base += " AND p.status = 'Activo'"
+	match = "1=1"
+	tokens = cstr(search).split()[:6]
+	if tokens:
+		clauses = []
+		for index, token in enumerate(tokens):
+			params[f"t{index}"] = _like(token)
+			clauses.append(
+				f"(p.full_name LIKE %(t{index})s OR p.member_code LIKE %(t{index})s "
+				f"OR p.identification_number LIKE %(t{index})s)"
+			)
+		match = " AND ".join(clauses)
+
+	state_source = f"`tabGYM Member` p {joins if can_contracts else ''}"
+	if can_contracts:
+		# Counts need only the contract join: keep it small even when attendance/receipts are joined above.
+		state_source = f"`tabGYM Member` p {joins.split('LEFT JOIN `tabGYM Membership Plan`')[0]}"
+	aggregates = [f"COUNT(*) AS members_total", f"COALESCE(SUM({match}), 0) AS `all`"]
+	if can_contracts:
+		aggregates += [
+			f"COALESCE(SUM(({match}) AND ({state_sql}) = '{key}'), 0) AS `{key}`" for key in MEMBER_STATES
+		]
+	counts = frappe.db.sql(
+		f"SELECT {', '.join(aggregates)} FROM {state_source} WHERE {base}", params, as_dict=True
+	)[0]
+	counts = {key: int(value or 0) for key, value in counts.items()}
+
+	where = f"{base} AND ({match})"
+	if state != "all":
+		where += f" AND ({state_sql}) = %(state)s"
+		params["state"] = state
+	total = counts["all"] if state == "all" else counts[state]
+	order = MEMBER_SORTS[sort].format(direction=direction.upper())
+	paging = (
+		f"LIMIT {MEMBER_EXPORT_LIMIT}" if export else f"LIMIT {page_size} OFFSET {(page - 1) * page_size}"
+	)
+	identification = ", p.identification_number, p.identification_type" if export else ""
+	rows = frappe.db.sql(
+		f"""SELECT p.name, p.member_code, p.first_name, p.last_name, p.full_name, p.phone, p.email,
+		p.status, p.photo{identification}, {state_sql} AS state{select_extra}
+		FROM `tabGYM Member` p {joins} WHERE {where} ORDER BY {order}, p.name ASC {paging}""",
+		params,
+		as_dict=True,
+	)
+	return {
+		"data": rows,
+		"counts": counts,
+		"total": total,
+		"pagination": {"page": page, "page_size": page_size, "total": total, "has_next": page * page_size < total},
+		"filters": {"state": state, "search": cstr(search).strip(), "sort": sort, "direction": direction},
+		"capabilities": {"contracts": can_contracts, "receipts": can_receipts, "attendance": can_attendance},
+		"today": today,
+		"truncated": bool(export and total > MEMBER_EXPORT_LIMIT),
 	}
 
 

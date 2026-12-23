@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import nowdate
+from frappe.utils import cint, getdate, nowdate
 
 from gym_management.permissions import require_access, require_branch
 from gym_management.promotions import price_quote
@@ -19,21 +19,33 @@ def authorized_plan(business, plan, origin_branch):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def list_promotions(business, plan, origin_branch):
+def list_promotions(business, plan, origin_branch, include_unavailable=0):
+	"""Active promotions of the plan; with ``include_unavailable`` also the others, each with its reason."""
 	authorized_plan(business, plan, origin_branch)
-	return frappe.get_list(
+	today = getdate(nowdate())
+	filters = {"business": business, "plan": plan}
+	if not cint(include_unavailable):
+		filters.update(
+			status="Activo", valid_from=["<=", nowdate()], valid_until=[">=", nowdate()]
+		)
+	rows = frappe.get_list(
 		"GYM Promotion",
-		filters={
-			"business": business,
-			"plan": plan,
-			"status": "Activo",
-			"valid_from": ["<=", nowdate()],
-			"valid_until": [">=", nowdate()],
-		},
-		fields=["name", "promotion_name", "benefit_type", "benefit_value", "valid_from", "valid_until"],
+		filters=filters,
+		fields=["name", "promotion_name", "benefit_type", "benefit_value", "valid_from", "valid_until", "status"],
 		order_by="valid_until asc, name asc",
 		limit_page_length=100,
 	)
+	for row in rows:
+		if row.status != "Activo":
+			row["reason"] = _("La promoción está inactiva.")
+		elif getdate(row.valid_from) > today:
+			row["reason"] = _("Empieza el {0}.").format(row.valid_from)
+		elif getdate(row.valid_until) < today:
+			row["reason"] = _("Terminó el {0}.").format(row.valid_until)
+		else:
+			row["reason"] = ""
+		row["available"] = not row["reason"]
+	return rows
 
 
 @frappe.whitelist(methods=["GET", "POST"])

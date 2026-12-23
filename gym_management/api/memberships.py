@@ -72,9 +72,11 @@ def get_membership_summary(name):
 	doc = frappe.get_doc("GYM Membership", name)
 	doc.check_permission("read")
 	from gym_management import freeze as freezing
+	from gym_management.operations import membership_state
 
 	return {
 		**payment_summary(doc),
+		"state": membership_state(doc),
 		"is_frozen": freezing.is_frozen(doc),
 		"can_freeze": freezing.can_freeze(doc) and has_business_permission(doc.business, freezing.PERMISSION),
 		"can_resume": freezing.is_frozen(doc) and has_business_permission(doc.business, freezing.PERMISSION),
@@ -227,4 +229,43 @@ def record_attendance(business, branch, member, request_key):
 				"request_key": key,
 			}
 		).insert()
-	return {field: doc.get(field) for field in ("name", "result", "reason", "membership", "recorded_at")}
+	result = {field: doc.get(field) for field in ("name", "result", "reason", "membership", "recorded_at")}
+	return {**result, **attendance_context(business, doc.member, doc.membership)}
+
+
+def attendance_context(business, member, membership):
+	"""Read-only context for reception; it never changes the recorded result.
+
+	Values are read at response time (a retry with the same key shows the current
+	plan, end date and balance). The balance is included only with payment read access.
+	"""
+	person = frappe.db.get_value(
+		"GYM Member", {"name": member, "business": business}, ["full_name", "photo"], as_dict=True
+	) or frappe._dict()
+	context = {"member_name": person.full_name, "photo": person.photo or None}
+	if not membership:
+		return context
+	contract = frappe.get_doc("GYM Membership", membership)
+	if contract.business != business:
+		return context
+	context["plan_name"] = frappe.db.get_value(
+		"GYM Membership Plan", {"name": contract.plan, "business": business}, "plan_name"
+	)
+	context["end_date"] = contract.end_date
+	if has_business_permission(business, "gym.payments.read"):
+		context["outstanding"] = payment_summary(contract)["outstanding"]
+	return context
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def check_membership_overlap(business, member, start_date, plan, exclude=None):
+	from gym_management.contracts import membership_overlap
+
+	return membership_overlap(business, member, start_date, plan, exclude)
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_membership(name, reason):
+	from gym_management.contracts import cancel_contract
+
+	return cancel_contract(name, reason)

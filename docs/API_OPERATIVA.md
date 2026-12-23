@@ -73,6 +73,31 @@ los identificadores de socio/contrato pertenecen al historial de la visita y no
 conceden acceso a esos documentos. Angular debe respetar esa ausencia y manejar
 403 al abrir enlaces, sin recuperar perfiles por otra ruta.
 
+## Lista de socios
+
+`operations.list_members(business, branch, search, state, sort, direction, page, page_size)` devuelve los socios de la sucursal con su membresía **actual**, el estado derivado, el último ingreso permitido y el saldo. `operations.export_members` usa los mismos filtros pero devuelve todas las coincidencias (hasta 5000) con la identificación.
+
+- **Membresía actual:** entre los contratos confirmados del socio, el que cubre hoy y, si no hay, el que termina más tarde (una sola pasada con `ROW_NUMBER`).
+- **Estado:** `frozen`, `expired`, `upcoming`, `expiring` (fin dentro del horizonte de 7 días, igual que la tarjeta de Inicio), `active` o `none` (sin contrato confirmado).
+- **Saldo:** suma de lo pendiente de todos sus contratos confirmados según recibos confirmados; `null` sin Lite o sin `gym.payments.read`. `last_access` es `null` sin `gym.attendance.read`; el estado y el plan son `null` sin `gym.memberships.read`.
+- **Búsqueda:** cada palabra debe aparecer en nombre, código o identificación; la intercalación de Frappe ignora mayúsculas y tildes y `%` / `_` se toman literales. `counts` sigue la búsqueda; `members_total` no.
+- **Orden:** `name`, `expiry`, `last_access` (los vacíos al final). Tamaños de página: 20, 50 o 100.
+
+## Autocompletado de socios y promociones (Nueva membresía)
+
+- `operations.search_members(business, branch, search, member)` usa la misma consulta de la lista de socios, pero devuelve socios **activos de todas las sedes a las que el operador tiene acceso** (no solo la sede de origen) y, con `member`, un socio exacto de cualquier estado. Cada fila trae estado, plan, vencimiento, saldo y último acceso.
+- `promotions.list_promotions(..., include_unavailable=0)`: con `1` devuelve también las promociones inactivas, futuras o vencidas del plan, con `available` y el motivo (`reason`).
+- `memberships.check_membership_overlap` devuelve además `end_date`, que la pantalla usa para mostrar «Termina el …».
+
+## Catálogo de planes y promociones
+
+`operations.get_plan_catalog(business)` (exige `gym.plans.read`) devuelve `today`, los planes del negocio
+con `branches` (sedes de «Varias sedes») y `current` (membresías confirmadas del plan que aún no terminan), y
+las promociones con `phase` (`paused` si están inactivas; si no, `scheduled`, `ended` o `active` según hoy) y
+`uses` (membresías confirmadas que la aplicaron). `current` y `uses` son `null` sin `gym.memberships.read` y
+solo cuentan contratos de las sedes que el usuario ve. Es de solo lectura: crear y editar siguen con la
+validación de cada documento (`catalog.py`).
+
 ## Administración
 
 Ver [CONFIGURACION_RAPIDA.md](CONFIGURACION_RAPIDA.md). El checklist
@@ -166,3 +191,18 @@ identificación y nombre fiscal, edición del perfil y permisos de clientes. Sol
 admite nombre, tipo/número, correo, teléfono y dirección. Reutiliza clientes sin
 sobrescribirlos y no altera una solicitud fiscal existente. Ver
 [SOCIOS_Y_CLIENTES_FISCALES.md](SOCIOS_Y_CLIENTES_FISCALES.md).
+
+### Contexto de acceso y estado del contrato
+
+`record_attendance` conserva `name`, `result`, `reason`, `membership` y
+`recorded_at`, y añade datos de solo lectura para recepción: `member_name` y
+`photo` del socio y, cuando hay contrato, `plan_name` y `end_date`. `outstanding`
+(saldo de `payment_summary`) solo se incluye con `gym.payments.read` en el negocio;
+sin ese permiso la clave no aparece. Estos datos se leen al responder: un reintento
+con la misma clave devuelve la misma asistencia con el plan, fin y saldo vigentes.
+No cambian la evaluación ni lo grabado.
+
+`get_membership_summary` añade `state` (`cancelled`, `draft`, `frozen`, `expired`,
+`upcoming`, `expiring`, `active`), calculado por `operations.membership_state` con
+la misma precedencia y horizonte de 7 días que `MEMBERSHIP_STATE` de
+`list_memberships`. Ambas definiciones deben cambiar juntas.

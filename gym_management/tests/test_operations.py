@@ -10,8 +10,11 @@ from gym_management.api.memberships import record_attendance
 from gym_management.api.operations import (
 	get_dashboard_insights,
 	get_onboarding,
+	get_plan_catalog,
 	get_reception_panel,
+	export_members,
 	list_attendance,
+	list_members,
 	list_memberships,
 )
 from gym_management.api.setup import get_setup_businesses, get_setup_checklist
@@ -282,6 +285,41 @@ class TestOperations(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			get_onboarding(self.business, self.fixture.other_branch.name)
 
+	def test_plan_catalog_counts_current_contracts_and_phases_promotions(self):
+		plan = self.contract.plan
+		today = nowdate()
+		rows = {}
+		for key, start, end, status in (
+			("active", add_days(today, -1), add_days(today, 1), "Activo"),
+			("scheduled", add_days(today, 3), add_days(today, 9), "Activo"),
+			("ended", add_days(today, -9), add_days(today, -3), "Activo"),
+			("paused", add_days(today, -1), add_days(today, 1), "Inactivo"),
+		):
+			rows[key] = frappe.get_doc(
+				{
+					"doctype": "GYM Promotion",
+					"business": self.business,
+					"promotion_name": f"Promo {key}",
+					"plan": plan,
+					"status": status,
+					"valid_from": start,
+					"valid_until": end,
+					"benefit_type": "Porcentaje",
+					"benefit_value": 10,
+				}
+			).insert().name
+		self.fixture.act_as()
+		data = get_plan_catalog(self.business)
+		self.assertEqual(data["today"], str(frappe.utils.getdate(today)))
+		row = next(p for p in data["plans"] if p["name"] == plan)
+		self.assertEqual(row["current"], 1)
+		self.assertEqual(row["branches"], [])
+		phases = {p["name"]: p["phase"] for p in data["promotions"]}
+		self.assertEqual({key: phases[name] for key, name in rows.items()}, {k: k for k in rows})
+		self.assertTrue(all(p["uses"] == 0 for p in data["promotions"]))
+		with self.assertRaises(frappe.PermissionError):
+			get_plan_catalog(self.fixture.businesses[1].name)
+
 
 class TestIncomeReport(FrappeTestCase):
 	def setUp(self):
@@ -342,3 +380,163 @@ class TestMembersReport(FrappeTestCase):
 		self.base.fixture.act_as()
 		with self.assertRaises(frappe.PermissionError):
 			members_report(self.business, self.branch)
+
+
+class TestMemberList(FrappeTestCase):
+	"""Members list: current contract, derived state, last entry, balance, search, sort and paging."""
+
+	def setUp(self):
+		self.base = test_memberships.TestMemberships()
+		self.base.setUp()
+		self.addCleanup(self.base.doCleanups)
+		self.fixture = self.base.fixture
+		self.business, self.branch = self.base.business, self.base.branch
+		today = nowdate()
+		plan3 = self.base.plan(duration=3, duration_unit="Dias")
+		plan30 = self.base.plan(duration=30, duration_unit="Dias", plan_name="Mensual")
+		# SOCIO-1 ends in two days (por vencer); the others cover every other state.
+		self.expiring = self.fixture.members[0]
+		self.base.contract(plan=plan3, member=self.expiring.name)
+		self.active = self.fixture.make_member(0, member_code="LARGO", first_name="Ana", last_name="Larga")
+		self.base.contract(plan=plan30, member=self.active.name)
+		self.expired = self.fixture.make_member(0, member_code="VENCIDO", first_name="Vera", last_name="Vieja")
+		self.base.contract(plan=plan3, member=self.expired.name, start_date=add_days(today, -10))
+		self.none = self.fixture.make_member(0, member_code="NUEVO", first_name="Nico", last_name="Nuevo")
+		self.frozen = self.fixture.make_member(0, member_code="HIELO", first_name="Fran", last_name="Frío")
+		contract = self.base.contract(plan=plan30, member=self.frozen.name)
+		frappe.db.set_value(
+			"GYM Membership",
+			contract.name,
+			{"frozen_from": today, "frozen_until": add_days(today, 5), "frozen_days": 5},
+		)
+		self.accent = self.fixture.make_member(
+			0, member_code="ACENTO", first_name="José", last_name="Peña",
+            identification_type="Cedula", identification_number="0912345678"
+		)
+		self.fixture.act_as()
+
+	def states(self, **extra):
+		rows = list_members(self.business, self.branch, **extra)["data"]
+		return {row["member_code"]: row for row in rows}
+
+	def test_every_member_gets_one_state_with_days_plan_and_balance(self):
+		rows = self.states()
+		self.assertEqual(
+			{code: row["state"] for code, row in rows.items()},
+			{
+				"SOCIO-1": "expiring",
+				"LARGO": "active",
+				"VENCIDO": "expired",
+				"NUEVO": "none",
+				"HIELO": "frozen",
+				"ACENTO": "none",
+			},
+		)
+		self.assertEqual(rows["SOCIO-1"]["days_left"], 2)
+		self.assertEqual(rows["LARGO"]["days_left"], 29)
+		self.assertEqual(rows["VENCIDO"]["days_left"], -8)
+		self.assertEqual(rows["LARGO"]["plan_name"], "Mensual")
+		self.assertIsNone(rows["NUEVO"]["end_date"])
+		self.assertIsNone(rows["NUEVO"]["days_left"])
+		self.assertGreater(rows["SOCIO-1"]["outstanding"], 0)
+		self.assertEqual(rows["NUEVO"]["outstanding"], 0)
+
+	def test_seven_days_is_still_por_vencer_and_eight_is_vigente(self):
+		frappe.set_user("Administrator")
+		plan = self.base.plan(duration=8, duration_unit="Dias")
+		edge = self.fixture.make_member(0, member_code="BORDE7")
+		contract = self.base.contract(plan=plan, member=edge.name, start_date=add_days(nowdate(), -1))
+		self.fixture.act_as()
+		self.assertEqual(self.states()["BORDE7"]["state"], "expiring")
+		self.assertEqual(self.states()["BORDE7"]["days_left"], 6)
+		frappe.db.set_value("GYM Membership", contract.name, "end_date", add_days(nowdate(), 7))
+		self.assertEqual(self.states()["BORDE7"]["state"], "expiring")
+		frappe.db.set_value("GYM Membership", contract.name, "end_date", add_days(nowdate(), 8))
+		self.assertEqual(self.states()["BORDE7"]["state"], "active")
+
+	def test_counts_match_the_filters_and_the_same_expiring_criterion_as_home(self):
+		data = list_members(self.business, self.branch)
+		self.assertEqual(
+			{key: data["counts"][key] for key in ("members_total", "all", "active", "expiring", "expired", "none", "frozen")},
+			{"members_total": 6, "all": 6, "active": 1, "expiring": 1, "expired": 1, "none": 2, "frozen": 1},
+		)
+		self.assertEqual(data["counts"]["expiring"], get_reception_panel(self.business)["cards"]["expiring_contracts"])
+		for state, expected in (("expiring", 1), ("none", 2), ("frozen", 1)):
+			filtered = list_members(self.business, self.branch, state=state)
+			self.assertEqual((filtered["total"], len(filtered["data"])), (expected, expected))
+			self.assertTrue(all(row["state"] == state for row in filtered["data"]))
+
+	def test_search_ignores_case_and_accents_and_matches_name_code_or_id(self):
+		for term in ("jose", "JOSÉ", "pena", "peña", "acento", "0912345678", "jose pena"):
+			self.assertEqual(list(self.states(search=term)), ["ACENTO"], term)
+		self.assertEqual(list(self.states(search="ana larga")), ["LARGO"])
+		self.assertEqual(self.states(search="zzz"), {})
+		# Wildcards typed by the user are literal text, not patterns.
+		self.assertEqual(self.states(search="%"), {})
+		self.assertEqual(self.states(search="_"), {})
+
+	def test_counts_follow_the_search_but_keep_the_gym_total(self):
+		counts = list_members(self.business, self.branch, search="jose")["counts"]
+		self.assertEqual((counts["members_total"], counts["all"], counts["none"], counts["expiring"]), (6, 1, 1, 0))
+
+	def test_sorting_and_paging_are_stable_and_validated(self):
+		by_name = [r["member_code"] for r in list_members(self.business, self.branch)["data"]]
+		self.assertEqual(by_name, ["LARGO", "HIELO", "ACENTO", "NUEVO", "SOCIO-1", "VENCIDO"])
+		expiry = [r["member_code"] for r in list_members(self.business, self.branch, sort="expiry")["data"]]
+		self.assertEqual(expiry[:2], ["VENCIDO", "SOCIO-1"])
+		self.assertEqual(set(expiry[-2:]), {"NUEVO", "ACENTO"})
+		page = list_members(self.business, self.branch, page_size=20)
+		self.assertEqual((page["total"], page["pagination"]["has_next"]), (6, False))
+		self.assertEqual(list_members(self.business, self.branch, page=2)["data"], [])
+		for bad in ({"sort": "full_name; DROP"}, {"direction": "up"}, {"state": "otra"}, {"page_size": 7}):
+			with self.assertRaises(frappe.ValidationError):
+				list_members(self.business, self.branch, **bad)
+
+	def test_last_entry_is_the_latest_allowed_one(self):
+		frappe.set_user("Administrator")
+		free = self.fixture.make_member(0, member_code="GRATIS")
+		self.base.contract(plan=self.base.plan(price=0, duration=5, duration_unit="Dias"), member=free.name)
+		self.fixture.act_as()
+		self.assertIsNone(self.states()["GRATIS"]["last_access"])
+		record_attendance(self.business, self.branch, free.name, frappe.generate_hash(length=32))
+		# A denied attempt (unpaid contract) is not an entry.
+		record_attendance(self.business, self.branch, self.expiring.name, frappe.generate_hash(length=32))
+		rows = self.states()
+		self.assertIsNotNone(rows["GRATIS"]["last_access"])
+		self.assertIsNone(rows["SOCIO-1"]["last_access"])
+		ordered = list_members(self.business, self.branch, sort="last_access", direction="desc")["data"]
+		self.assertEqual(ordered[0]["member_code"], "GRATIS")
+
+	def test_unreadable_columns_come_back_null_instead_of_invented(self):
+		def deny(business, permission, user=None):
+			return permission not in ("gym.payments.read", "gym.attendance.read")
+
+		with patch("gym_management.operations.has_business_permission", side_effect=deny):
+			data = list_members(self.business, self.branch)
+		row = data["data"][0]
+		self.assertIsNone(row["outstanding"])
+		self.assertIsNone(row["last_access"])
+		self.assertEqual(data["capabilities"], {"contracts": True, "receipts": False, "attendance": False})
+		with patch("gym_management.operations.has_business_permission", return_value=False):
+			data = list_members(self.business, self.branch)
+			self.assertIsNone(data["data"][0]["state"])
+			self.assertNotIn("expiring", data["counts"])
+			with self.assertRaises(frappe.PermissionError):
+				list_members(self.business, self.branch, state="expiring")
+
+	def test_scope_excludes_other_branches_and_denies_foreign_ones(self):
+		codes = set(self.states())
+		self.assertNotIn("NORTE", codes)
+		for business, branch in (
+			(self.fixture.businesses[1].name, self.fixture.branches[1].name),
+			(self.business, self.fixture.other_branch.name),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				list_members(business, branch)
+
+	def test_export_returns_every_match_with_the_id_number(self):
+		data = export_members(self.business, self.branch, search="jose")
+		self.assertEqual([r["identification_number"] for r in data["data"]], ["0912345678"])
+		everyone = export_members(self.business, self.branch, state="expiring")
+		self.assertEqual(len(everyone["data"]), 1)
+		self.assertFalse(everyone["truncated"])
